@@ -22,7 +22,9 @@ use PHPUnit\Framework\TestCase;
 use Probots\Pinecone\Client as PineconeClient;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use Symfony\AI\Agent\Agent;
 use Symfony\AI\Agent\AgentInterface;
+use Symfony\AI\Agent\Input;
 use Symfony\AI\Agent\Memory\MemoryInputProcessor;
 use Symfony\AI\Agent\Memory\StaticMemoryProvider;
 use Symfony\AI\Agent\MultiAgent\Handoff;
@@ -30,6 +32,7 @@ use Symfony\AI\Agent\MultiAgent\MultiAgent;
 use Symfony\AI\Agent\Speech\SpeechConfiguration;
 use Symfony\AI\AiBundle\AiBundle;
 use Symfony\AI\AiBundle\DependencyInjection\DebugCompilerPass;
+use Symfony\AI\AiBundle\DependencyInjection\FilePromptTemplateFactory;
 use Symfony\AI\AiBundle\Exception\InvalidArgumentException;
 use Symfony\AI\Chat\ChatInterface;
 use Symfony\AI\Chat\ManagedStoreInterface as ManagedMessageStoreInterface;
@@ -46,6 +49,8 @@ use Symfony\AI\Platform\Capability;
 use Symfony\AI\Platform\Event\InvocationEvent;
 use Symfony\AI\Platform\EventListener\StringToMessageBagListener;
 use Symfony\AI\Platform\EventListener\TemplateRendererListener;
+use Symfony\AI\Platform\Message\MessageBag;
+use Symfony\AI\Platform\Message\Template;
 use Symfony\AI\Platform\Message\TemplateRenderer\ExpressionLanguageTemplateRenderer;
 use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
 use Symfony\AI\Platform\Message\TemplateRenderer\TemplateRendererRegistry;
@@ -425,9 +430,9 @@ class AiBundleTest extends TestCase
         $agentDefinition = $container->getDefinition('ai.agent.my_custom_agent');
         $arguments = $agentDefinition->getArguments();
 
-        // The 5th argument (index 4) should be the config key as agent name
-        $this->assertArrayHasKey(4, $arguments, 'Agent definition should have argument at index 4 for name');
-        $this->assertSame('my_custom_agent', $arguments[4]);
+        // The name argument should be the config key as agent name
+        $this->assertArrayHasKey('$name', $arguments, 'Agent definition should have the name argument');
+        $this->assertSame('my_custom_agent', $arguments['$name']);
 
         // Check that the tag uses the config key as name
         $tags = $agentDefinition->getTag('ai.agent');
@@ -816,10 +821,11 @@ class AiBundleTest extends TestCase
         $this->assertSame(ChromaDbStore::class, $definition->getClass());
 
         $this->assertTrue($definition->isLazy());
-        $this->assertCount(2, $definition->getArguments());
+        $this->assertCount(3, $definition->getArguments());
         $this->assertInstanceOf(Reference::class, $definition->getArgument(0));
         $this->assertSame(Client::class, (string) $definition->getArgument(0));
         $this->assertSame('foo', (string) $definition->getArgument(1));
+        $this->assertNull($definition->getArgument(2));
 
         $this->assertTrue($definition->hasTag('proxy'));
         $this->assertSame([
@@ -854,10 +860,11 @@ class AiBundleTest extends TestCase
         $this->assertSame(ChromaDbStore::class, $definition->getClass());
 
         $this->assertTrue($definition->isLazy());
-        $this->assertCount(2, $definition->getArguments());
+        $this->assertCount(3, $definition->getArguments());
         $this->assertInstanceOf(Reference::class, $definition->getArgument(0));
         $this->assertSame('bar', (string) $definition->getArgument(0));
         $this->assertSame('foo', (string) $definition->getArgument(1));
+        $this->assertNull($definition->getArgument(2));
 
         $this->assertTrue($definition->hasTag('proxy'));
         $this->assertSame([
@@ -889,10 +896,11 @@ class AiBundleTest extends TestCase
         $this->assertSame(ChromaDbStore::class, $definition->getClass());
 
         $this->assertTrue($definition->isLazy());
-        $this->assertCount(2, $definition->getArguments());
+        $this->assertCount(3, $definition->getArguments());
         $this->assertInstanceOf(Reference::class, $definition->getArgument(0));
         $this->assertSame(Client::class, (string) $definition->getArgument(0));
         $this->assertSame('my_chromadb_store', (string) $definition->getArgument(1));
+        $this->assertNull($definition->getArgument(2));
 
         $this->assertTrue($definition->hasTag('proxy'));
         $this->assertSame([
@@ -905,6 +913,28 @@ class AiBundleTest extends TestCase
         $this->assertTrue($container->hasAlias(StoreInterface::class.' $myChromadbStore'));
         $this->assertTrue($container->hasAlias(StoreInterface::class.' $chromadbMyChromadbStore'));
         $this->assertTrue($container->hasAlias(StoreInterface::class));
+    }
+
+    public function testChromaDbStoreCanBeConfiguredWithEmbeddingFunction()
+    {
+        $container = $this->buildContainer([
+            'ai' => [
+                'store' => [
+                    'chromadb' => [
+                        'my_chromadb_store' => [
+                            'collection' => 'foo',
+                            'embedding_function' => 'app.chromadb.embedding_function',
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        $definition = $container->getDefinition('ai.store.chromadb.my_chromadb_store');
+
+        $this->assertCount(3, $definition->getArguments());
+        $this->assertInstanceOf(Reference::class, $definition->getArgument(2));
+        $this->assertSame('app.chromadb.embedding_function', (string) $definition->getArgument(2));
     }
 
     #[TestDox('Configuring only one store type does not require packages for other store types')]
@@ -4505,6 +4535,36 @@ class AiBundleTest extends TestCase
         $this->assertSame([['interface' => PlatformInterface::class]], $definition->getTag('proxy'));
     }
 
+    #[TestDox('Agent definition arguments match the Agent constructor signature')]
+    public function testAgentDefinitionHasNoSurplusArguments()
+    {
+        $container = $this->buildContainer([
+            'ai' => [
+                'agent' => [
+                    'test_agent' => [
+                        'model' => 'gpt-4',
+                        'tools' => true,
+                    ],
+                ],
+            ],
+        ]);
+
+        $arguments = $container->getDefinition('ai.agent.test_agent')->getArguments();
+
+        // The agent is wired with named arguments, so every argument key must map to a real
+        // constructor parameter - this catches stale, renamed or misspelled arguments.
+        $parameters = [];
+        foreach ((new \ReflectionMethod(Agent::class, '__construct'))->getParameters() as $parameter) {
+            $parameters['$'.$parameter->getName()] = true;
+        }
+
+        foreach (array_keys($arguments) as $key) {
+            $this->assertArrayHasKey($key, $parameters, \sprintf('Argument "%s" does not match any Agent constructor parameter.', $key));
+        }
+
+        $this->assertSame('test_agent', $arguments['$name']);
+    }
+
     /**
      * Tests that processor tags use the full agent ID (ai.agent.my_agent) instead of just the agent name (my_agent).
      * This regression test prevents issues where processors would not be correctly associated with their agents.
@@ -4528,15 +4588,9 @@ class AiBundleTest extends TestCase
 
         $agentId = 'ai.agent.test_agent';
 
-        // Test tool processor tags
-        $toolProcessorDefinition = $container->getDefinition('ai.tool.agent_processor.test_agent');
-        $toolProcessorTags = $toolProcessorDefinition->getTag('ai.agent.input_processor');
-        $this->assertNotEmpty($toolProcessorTags, 'Tool processor should have input processor tags');
-        $this->assertSame($agentId, $toolProcessorTags[0]['agent'], 'Tool input processor tag should use full agent ID');
-
-        $outputTags = $toolProcessorDefinition->getTag('ai.agent.output_processor');
-        $this->assertNotEmpty($outputTags, 'Tool processor should have output processor tags');
-        $this->assertSame($agentId, $outputTags[0]['agent'], 'Tool output processor tag should use full agent ID');
+        // The toolbox is passed to the agent itself instead of being registered as a processor
+        $agentDefinition = $container->getDefinition($agentId);
+        $this->assertSame('ai.toolbox.test_agent', (string) $agentDefinition->getArgument('$toolbox'));
 
         // Test system prompt processor tags
         $systemPromptDefinition = $container->getDefinition('ai.agent.test_agent.system_prompt_processor');
@@ -4573,15 +4627,9 @@ class AiBundleTest extends TestCase
         $firstAgentId = 'ai.agent.first_agent';
         $secondAgentId = 'ai.agent.second_agent';
 
-        // First agent tool processor
-        $firstToolProcessor = $container->getDefinition('ai.tool.agent_processor.first_agent');
-        $firstToolTags = $firstToolProcessor->getTag('ai.agent.input_processor');
-        $this->assertSame($firstAgentId, $firstToolTags[0]['agent']);
-
-        // Second agent tool processor
-        $secondToolProcessor = $container->getDefinition('ai.tool.agent_processor.second_agent');
-        $secondToolTags = $secondToolProcessor->getTag('ai.agent.input_processor');
-        $this->assertSame($secondAgentId, $secondToolTags[0]['agent']);
+        // Each agent receives its own toolbox
+        $this->assertSame('ai.toolbox.first_agent', (string) $container->getDefinition($firstAgentId)->getArgument('$toolbox'));
+        $this->assertSame('ai.toolbox.second_agent', (string) $container->getDefinition($secondAgentId)->getArgument('$toolbox'));
 
         // First agent system prompt processor
         $firstSystemPrompt = $container->getDefinition('ai.agent.first_agent.system_prompt_processor');
@@ -4594,6 +4642,53 @@ class AiBundleTest extends TestCase
         $secondSystemTags = $secondSystemPrompt->getTag('ai.agent.input_processor');
         $this->assertSame($secondAgentId, $secondSystemTags[0]['agent']);
         $this->assertCount(3, array_filter($secondSystemPrompt->getArguments()));
+    }
+
+    public function testExcludeToolMessagesDefaultsToFalse()
+    {
+        $container = $this->buildContainer([
+            'ai' => [
+                'agent' => [
+                    'test_agent' => [
+                        'model' => 'gpt-4',
+                        'tools' => true,
+                    ],
+                ],
+            ],
+        ]);
+
+        $agentDefinition = $container->getDefinition('ai.agent.test_agent');
+
+        $this->assertFalse($agentDefinition->getArgument('$excludeToolMessages'));
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     */
+    public static function provideExcludeToolMessages(): iterable
+    {
+        yield 'excluded' => [true];
+        yield 'preserved' => [false];
+    }
+
+    #[DataProvider('provideExcludeToolMessages')]
+    public function testExcludeToolMessagesIsPassedToAgent(bool $excludeToolMessages)
+    {
+        $container = $this->buildContainer([
+            'ai' => [
+                'agent' => [
+                    'test_agent' => [
+                        'model' => 'gpt-4',
+                        'tools' => true,
+                        'exclude_tool_messages' => $excludeToolMessages,
+                    ],
+                ],
+            ],
+        ]);
+
+        $agentDefinition = $container->getDefinition('ai.agent.test_agent');
+
+        $this->assertSame($excludeToolMessages, $agentDefinition->getArgument('$excludeToolMessages'));
     }
 
     public function testMaxToolCallsDefaultsToFifty()
@@ -4609,9 +4704,9 @@ class AiBundleTest extends TestCase
             ],
         ]);
 
-        $toolProcessor = $container->getDefinition('ai.tool.agent_processor.test_agent');
+        $agentDefinition = $container->getDefinition('ai.agent.test_agent');
 
-        $this->assertSame(50, $toolProcessor->getArguments()['index_5']);
+        $this->assertSame(50, $agentDefinition->getArgument('$maxToolCalls'));
     }
 
     /**
@@ -4638,9 +4733,9 @@ class AiBundleTest extends TestCase
             ],
         ]);
 
-        $toolProcessor = $container->getDefinition('ai.tool.agent_processor.test_agent');
+        $agentDefinition = $container->getDefinition('ai.agent.test_agent');
 
-        $this->assertSame($maxToolCalls, $toolProcessor->getArguments()['index_5']);
+        $this->assertSame($maxToolCalls, $agentDefinition->getArgument('$maxToolCalls'));
     }
 
     #[TestDox('Processors work correctly when using the default toolbox')]
@@ -4659,31 +4754,9 @@ class AiBundleTest extends TestCase
 
         $agentId = 'ai.agent.agent_with_tools';
 
-        // When using default toolbox, the ai.tool.agent_processor service gets the tags
-        $defaultToolProcessor = $container->getDefinition('ai.tool.agent_processor.agent_with_tools');
-        $inputTags = $defaultToolProcessor->getTag('ai.agent.input_processor');
-        $outputTags = $defaultToolProcessor->getTag('ai.agent.output_processor');
-
-        // Find tags for our specific agent
-        $foundInput = false;
-        $foundOutput = false;
-
-        foreach ($inputTags as $tag) {
-            if (($tag['agent'] ?? '') === $agentId) {
-                $foundInput = true;
-                break;
-            }
-        }
-
-        foreach ($outputTags as $tag) {
-            if (($tag['agent'] ?? '') === $agentId) {
-                $foundOutput = true;
-                break;
-            }
-        }
-
-        $this->assertTrue($foundInput, 'Default tool processor should have input tag with full agent ID');
-        $this->assertTrue($foundOutput, 'Default tool processor should have output tag with full agent ID');
+        // When using the default toolbox, it is passed to the agent as the toolbox argument
+        $this->assertTrue($container->hasDefinition('ai.toolbox.agent_with_tools'));
+        $this->assertSame('ai.toolbox.agent_with_tools', (string) $container->getDefinition($agentId)->getArgument('$toolbox'));
     }
 
     public function testAgentWithoutToolsConfigDoesNotRegisterToolbox()
@@ -4699,7 +4772,6 @@ class AiBundleTest extends TestCase
         ]);
 
         $this->assertFalse($container->hasDefinition('ai.toolbox.my_agent'));
-        $this->assertFalse($container->hasDefinition('ai.tool.agent_processor.my_agent'));
         $this->assertFalse($container->hasDefinition('ai.toolbox.my_agent.memory_factory'));
         $this->assertFalse($container->hasDefinition('ai.toolbox.my_agent.chain_factory'));
         $this->assertFalse($container->hasDefinition('ai.fault_tolerant_toolbox.my_agent'));
@@ -4719,7 +4791,6 @@ class AiBundleTest extends TestCase
         ]);
 
         $this->assertFalse($container->hasDefinition('ai.toolbox.my_agent'));
-        $this->assertFalse($container->hasDefinition('ai.tool.agent_processor.my_agent'));
     }
 
     public function testToolsFalseDoesNotRegisterToolbox()
@@ -4736,7 +4807,6 @@ class AiBundleTest extends TestCase
         ]);
 
         $this->assertFalse($container->hasDefinition('ai.toolbox.my_agent'));
-        $this->assertFalse($container->hasDefinition('ai.tool.agent_processor.my_agent'));
     }
 
     public function testToolsEmptyListDoesNotRegisterToolbox()
@@ -4753,7 +4823,6 @@ class AiBundleTest extends TestCase
         ]);
 
         $this->assertFalse($container->hasDefinition('ai.toolbox.my_agent'));
-        $this->assertFalse($container->hasDefinition('ai.tool.agent_processor.my_agent'));
     }
 
     public function testToolsTrueRegistersToolboxWithAllTaggedTools()
@@ -4770,7 +4839,7 @@ class AiBundleTest extends TestCase
         ]);
 
         $this->assertTrue($container->hasDefinition('ai.toolbox.my_agent'));
-        $this->assertTrue($container->hasDefinition('ai.tool.agent_processor.my_agent'));
+        $this->assertSame('ai.toolbox.my_agent', (string) $container->getDefinition('ai.agent.my_agent')->getArgument('$toolbox'));
 
         $toolboxDefinition = $container->getDefinition('ai.toolbox.my_agent');
         $this->assertInstanceOf(ChildDefinition::class, $toolboxDefinition);
@@ -5379,6 +5448,42 @@ class AiBundleTest extends TestCase
         $this->assertNull($arguments[1]); // include_tools defaults to false
     }
 
+    public function testSystemPromptFileIsConfiguredAsTemplate()
+    {
+        $promptFile = tempnam(sys_get_temp_dir(), 'prompt_');
+        file_put_contents($promptFile, 'Hello {name}!');
+
+        try {
+            $container = $this->buildContainer([
+                'ai' => [
+                    'agent' => [
+                        'test_agent' => [
+                            'model' => 'gpt-4',
+                            'prompt' => ['file' => $promptFile],
+                        ],
+                    ],
+                ],
+            ]);
+
+            $definition = $container->getDefinition('ai.agent.test_agent.system_prompt_processor');
+            $prompt = $definition->getArgument(0);
+
+            $this->assertEquals(new Reference('ai.agent.prompt.test_agent'), $prompt);
+
+            $promptDefinition = $container->getDefinition('ai.agent.prompt.test_agent');
+            $this->assertSame(Template::class, $promptDefinition->getClass());
+            $this->assertSame([FilePromptTemplateFactory::class, 'create'], $promptDefinition->getFactory());
+            $this->assertSame($promptFile, $promptDefinition->getArgument(0));
+
+            file_put_contents($promptFile, 'Updated {name}!');
+            $template = $promptDefinition->getFactory()[0]::create($promptDefinition->getArgument(0));
+            $this->assertInstanceOf(Template::class, $template);
+            $this->assertSame('Updated {name}!', $template->getTemplate());
+        } finally {
+            unlink($promptFile);
+        }
+    }
+
     #[TestDox('Agent without system prompt does not create processor')]
     public function testAgentWithoutSystemPrompt()
     {
@@ -5541,6 +5646,8 @@ class AiBundleTest extends TestCase
         $this->assertNotEmpty($tags);
         $this->assertSame('ai.agent.test_agent', $tags[0]['agent']);
         $this->assertSame(-40, $tags[0]['priority']);
+
+        $this->assertStaticMemoryProviderLoadsFact($container, 'ai.agent.test_agent.static_memory_provider', 'Static memory for testing');
     }
 
     #[TestDox('Agent without memory configuration does not create memory processor')]
@@ -5606,7 +5713,7 @@ class AiBundleTest extends TestCase
         // Check that all processors are created
         $this->assertTrue($container->hasDefinition('ai.agent.test_agent.memory_input_processor'));
         $this->assertTrue($container->hasDefinition('ai.agent.test_agent.system_prompt_processor'));
-        $this->assertTrue($container->hasDefinition('ai.tool.agent_processor.test_agent'));
+        $this->assertSame('ai.toolbox.test_agent', (string) $container->getDefinition('ai.agent.test_agent')->getArgument('$toolbox'));
 
         // Verify memory processor configuration (static memory since service doesn't exist)
         $this->assertTrue($container->hasDefinition('ai.agent.test_agent.static_memory_provider'));
@@ -5614,6 +5721,7 @@ class AiBundleTest extends TestCase
         $memoryArguments = $memoryDefinition->getArguments();
         $this->assertInstanceOf(Reference::class, $memoryArguments[0][0]);
         $this->assertSame('ai.agent.test_agent.static_memory_provider', (string) $memoryArguments[0][0]);
+        $this->assertStaticMemoryProviderLoadsFact($container, 'ai.agent.test_agent.static_memory_provider', 'conversation_memory_service');
 
         // Verify memory processor has highest priority (runs first)
         $memoryTags = $memoryDefinition->getTag('ai.agent.input_processor');
@@ -5700,6 +5808,9 @@ class AiBundleTest extends TestCase
 
         $thirdTags = $thirdMemoryDef->getTag('ai.agent.input_processor');
         $this->assertSame('ai.agent.agent_with_different_memory', $thirdTags[0]['agent']);
+
+        $this->assertStaticMemoryProviderLoadsFact($container, 'ai.agent.agent_with_memory.static_memory_provider', 'first_memory_service');
+        $this->assertStaticMemoryProviderLoadsFact($container, 'ai.agent.agent_with_different_memory.static_memory_provider', 'second_memory_service');
     }
 
     #[TestDox('Memory processor uses MemoryInputProcessor class')]
@@ -5955,7 +6066,8 @@ class AiBundleTest extends TestCase
         $staticProvider = $container->getDefinition('ai.agent.test_agent.static_memory_provider');
         $this->assertSame(StaticMemoryProvider::class, $staticProvider->getClass());
         $staticProviderArgs = $staticProvider->getArguments();
-        $this->assertSame('This is static memory content', $staticProviderArgs[0]);
+        $this->assertSame(['This is static memory content'], $staticProviderArgs[0]);
+        $this->assertStaticMemoryProviderLoadsFact($container, 'ai.agent.test_agent.static_memory_provider', 'This is static memory content');
 
         // Check that memory processor uses the StaticMemoryProvider
         $memoryProcessor = $container->getDefinition('ai.agent.test_agent.memory_input_processor');
@@ -6051,7 +6163,8 @@ class AiBundleTest extends TestCase
         $staticProvider = $container->getDefinition('ai.agent.agent_with_static.static_memory_provider');
         $this->assertSame(StaticMemoryProvider::class, $staticProvider->getClass());
         $staticProviderArgs = $staticProvider->getArguments();
-        $this->assertSame('Static memory context for this agent', $staticProviderArgs[0]);
+        $this->assertSame(['Static memory context for this agent'], $staticProviderArgs[0]);
+        $this->assertStaticMemoryProviderLoadsFact($container, 'ai.agent.agent_with_static.static_memory_provider', 'Static memory context for this agent');
     }
 
     #[TestDox('Model configuration with query parameters in model name works correctly')]
@@ -6068,7 +6181,7 @@ class AiBundleTest extends TestCase
         ]);
 
         $agentDefinition = $container->getDefinition('ai.agent.test');
-        $this->assertSame('gpt-4o-mini?temperature=0.5&max_tokens=2000', $agentDefinition->getArgument(1));
+        $this->assertSame('gpt-4o-mini?temperature=0.5&max_tokens=2000', $agentDefinition->getArgument('$model'));
     }
 
     #[TestDox('Model configuration with separate options array works correctly')]
@@ -6091,7 +6204,46 @@ class AiBundleTest extends TestCase
         ]);
 
         $agentDefinition = $container->getDefinition('ai.agent.test');
-        $this->assertSame('gpt-4o-mini?temperature=0.7&max_tokens=1500', $agentDefinition->getArgument(1));
+        $this->assertSame('gpt-4o-mini?temperature=0.7&max_tokens=1500', $agentDefinition->getArgument('$model'));
+    }
+
+    #[TestDox('Model configuration keeps periods in option names given in the model name')]
+    public function testModelConfigurationKeepsPeriodsInQueryParameters()
+    {
+        $container = $this->buildContainer([
+            'ai' => [
+                'agent' => [
+                    'test' => [
+                        'model' => 'gpt-5?reasoning.effort=medium',
+                    ],
+                ],
+            ],
+        ]);
+
+        $agentDefinition = $container->getDefinition('ai.agent.test');
+        $this->assertSame('gpt-5?reasoning.effort=medium', $agentDefinition->getArgument('$model'));
+    }
+
+    #[TestDox('Model configuration keeps periods in option names given in the options array')]
+    public function testModelConfigurationKeepsPeriodsInSeparateOptions()
+    {
+        $container = $this->buildContainer([
+            'ai' => [
+                'agent' => [
+                    'test' => [
+                        'model' => [
+                            'name' => 'gpt-5',
+                            'options' => [
+                                'reasoning.effort' => 'medium',
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        $agentDefinition = $container->getDefinition('ai.agent.test');
+        $this->assertSame('gpt-5?reasoning.effort=medium', $agentDefinition->getArgument('$model'));
     }
 
     #[TestDox('Model configuration throws exception when using both query parameters and options array')]
@@ -6133,7 +6285,7 @@ class AiBundleTest extends TestCase
 
         $agentDefinition = $container->getDefinition('ai.agent.test');
         // Query parameters are maintained as strings when parsed from URL
-        $this->assertSame('gpt-4o-mini?temperature=0.5&max_tokens=2000&stream=true&presence_penalty=0', $agentDefinition->getArgument(1));
+        $this->assertSame('gpt-4o-mini?temperature=0.5&max_tokens=2000&stream=true&presence_penalty=0', $agentDefinition->getArgument('$model'));
     }
 
     #[TestDox('Vectorizer model configuration with query parameters works correctly')]
@@ -7416,7 +7568,7 @@ class AiBundleTest extends TestCase
         $this->assertTrue($container->hasDefinition('ai.agent.code_expert.static_memory_provider'));
 
         // Code expert should have tool processor
-        $this->assertTrue($container->hasDefinition('ai.tool.agent_processor.code_expert'));
+        $this->assertSame('ai.toolbox.code_expert', (string) $container->getDefinition('ai.agent.code_expert')->getArgument('$toolbox'));
 
         // Code expert should have system prompt processor
         $this->assertTrue($container->hasDefinition('ai.agent.code_expert.system_prompt_processor'));
@@ -7429,7 +7581,7 @@ class AiBundleTest extends TestCase
         $this->assertTrue($container->hasDefinition('ai.agent.general_support.memory_input_processor'));
 
         // Orchestrator should have tools processor
-        $this->assertTrue($container->hasDefinition('ai.tool.agent_processor.orchestrator'));
+        $this->assertSame('ai.toolbox.orchestrator', (string) $container->getDefinition('ai.agent.orchestrator')->getArgument('$toolbox'));
     }
 
     #[TestDox('Agent model configuration preserves colon notation in model names (e.g., qwen3:0.6b)')]
@@ -7453,7 +7605,7 @@ class AiBundleTest extends TestCase
 
         $agentDefinition = $container->getDefinition('ai.agent.test');
 
-        $this->assertSame($model, $agentDefinition->getArgument(1));
+        $this->assertSame($model, $agentDefinition->getArgument('$model'));
     }
 
     #[TestDox('Vectorizer model configuration preserves colon notation in model names (e.g., bge-m3:1024)')]
@@ -7502,7 +7654,7 @@ class AiBundleTest extends TestCase
 
         $agentDefinition = $container->getDefinition('ai.agent.test');
 
-        $this->assertSame('qwen3?stream=false&think=true&nested%5Bbool%5D=false', $agentDefinition->getArgument(1));
+        $this->assertSame('qwen3?stream=false&think=true&nested%5Bbool%5D=false', $agentDefinition->getArgument('$model'));
     }
 
     public function testVectorizerModelBooleanOptionsArePreserved()
@@ -8899,6 +9051,22 @@ class AiBundleTest extends TestCase
         $this->assertSame(['voice_id' => 'abc123'], $speechConfigDefinition->getArgument('$ttsOptions'));
         $this->assertSame('whisper', $speechConfigDefinition->getArgument('$sttModel'));
         $this->assertSame(['language' => 'fr'], $speechConfigDefinition->getArgument('$sttOptions'));
+    }
+
+    /**
+     * Instantiates the provider from the definition's arguments to ensure the wiring
+     * survives contact with the constructor, and asserts the fact ends up in the memory.
+     */
+    private function assertStaticMemoryProviderLoadsFact(ContainerBuilder $container, string $serviceId, string $fact): void
+    {
+        $definition = $container->getDefinition($serviceId);
+        $this->assertSame(StaticMemoryProvider::class, $definition->getClass());
+
+        $provider = new StaticMemoryProvider(...$definition->getArguments());
+        $memories = $provider->load(new Input('gpt-4', new MessageBag()));
+
+        $this->assertCount(1, $memories);
+        $this->assertStringContainsString($fact, $memories[0]->getContent());
     }
 
     /**

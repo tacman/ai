@@ -1,6 +1,36 @@
 CHANGELOG
 =========
 
+0.13
+----
+
+ * Add support for multiple MCP servers per application, configured under `servers:` — each with its own
+   identity, transports, session store, HTTP route and set of exposed capabilities
+ * Add a required per-server `registry:` option listing what the server exposes — either one list covering
+   every kind or a map of `tools`, `prompts`, `resources`, `resource_templates` and `apps` — matching service
+   ids, class names, namespace prefixes or `*`, replacing the implicit "every element on the one server"
+ * Add `clients:` configuration to act as an MCP client: each named client owns a set of remote `servers:`
+   reached over the stdio or HTTP transport
+ * Add `Symfony\AI\McpBundle\Client\McpClientInterface` (service `mcp.client.<name>`) and
+   `Symfony\AI\McpBundle\Client\ServerConnectionInterface` (service `mcp.client.<name>.server.<server>`),
+   which own the connection lifecycle: connecting on first use and disconnecting on kernel reset
+ * Drop `client` suffix on alias for argument injection of `McpClientInterface`
+ * Add `Symfony\AI\McpBundle\Client\ServerConnectionInterface::complete()`, forwarding `completion/complete`
+   so a client can ask a remote server to complete a prompt or resource-template argument
+ * Add `--clients` and `--client` options to `debug:mcp`, which now covers both sides of the bundle:
+   the configured servers and what the configured clients reach
+ * Add a `--server` option to `debug:mcp` and a server argument to `mcp:server`
+ * Add support for the 2026-07-28 revision, served on the same endpoint as the handshake era: the SDK
+   classifies each request and routes it to the lifecycle it belongs to
+ * Add `servers.<name>.protocol_versions` narrowing the revisions a server answers for; left unset it
+   inherits the SDK's own support in both eras
+ * Add `servers.<name>.request_state` to sign the state a multi-round-trip answer carries through the client
+ * Add `servers.<name>.cache` for the cache hints the modern-era leg puts on its answers, with per-method overrides
+ * Add `servers.<name>.subscriptions` configuring delivery for `subscriptions/listen` streams
+ * Add the `clients.<name>.roots` option pointing at a `RootsCallbackInterface` service, replacing the
+   `capabilities.roots` flag, and add `getProtocolVersion()` and `sendRootsListChanged()` on
+   `ServerConnectionInterface`
+
 0.12
 ----
 

@@ -1,3 +1,432 @@
+UPGRADE FROM 0.12 to 0.13
+=========================
+
+Agent
+-----
+
+ * `Toolbox\AgentProcessor` has been removed. Tool calling is no longer wired as an input/output processor pair;
+   the `Agent` drives the tool-calling loop itself. Pass the toolbox and its settings to the `Agent` instead:
+
+   ```diff
+   -$processor = new AgentProcessor($toolbox, includeSources: true, maxToolCalls: 75);
+   -$agent = new Agent($platform, $model, [$processor], [$processor]);
+   +$agent = new Agent($platform, $model, toolbox: $toolbox, maxToolCalls: 75, includeSources: true);
+   ```
+
+   The `excludeToolMessages`, `includeSources`, `maxToolCalls` and `eventDispatcher` settings moved from the
+   processor to the `Agent` constructor unchanged. Which tool calls get executed is now delegated to the new
+   `Toolbox\ToolExecutorInterface` (default: `SequentialToolExecutor`), so a custom execution strategy can be
+   plugged in via the `toolExecutor` argument.
+
+ * `AgentInterface::call()` now returns a lazy `Execution` instead of a `ResultInterface`. The execution *is* the
+   result it produces, so reading it eagerly is unchanged — `$agent->call($input)->getContent()` still works — but
+   the returned object is now also iterable and observable:
+
+   ```php
+   // eager, unchanged
+   $text = $agent->call('Hello')->getContent();
+
+   // observe the run, or resolve the result explicitly
+   foreach ($agent->call('Hello') as $update) { /* Progress / Result updates */ }
+   $result = $agent->call('Hello')->onProgress($cb)->getResult();
+   ```
+
+   Custom `AgentInterface` implementations and decorators must change their `call()` return type to `Execution`
+   and wrap their result:
+
+   ```php
+   public function call(string|MessageBag|UserMessage $input, array $options = []): Execution
+   {
+       return new Execution(function (): \Generator {
+           yield new Result($someResult);
+       });
+   }
+   ```
+
+   Two consequences of the laziness: the agent no longer runs until the execution is consumed — side effects and
+   exceptions now surface on `getContent()`/`getResult()`/iteration rather than on the `call()` line — and code that
+   type-checks the result (`$agent->call(...) instanceof TextResult`) must `getResult()` first. Because the loop is
+   also no longer recursing through `call()`, output processors see the final, fully assembled result and input
+   processors run once per agent call instead of once per tool-calling round.
+
+ * `Toolbox\StreamListener` has been removed, and `call()` with the `stream` option no longer returns a
+   `StreamResult`. Iterating the returned execution's `getContent()` still yields the platform's deltas, so the
+   common streaming loop is unchanged:
+
+   ```php
+   $result = $agent->call($messages, ['stream' => true]);
+   foreach ($result->getContent() as $delta) { /* ... */ } // unchanged
+
+   // or observe the whole execution
+   foreach ($agent->call($messages, ['stream' => true]) as $update) { /* ... */ }
+   ```
+
+   Code relying on the `StreamResult` type specifically — `instanceof StreamResult`, `addListener()` — must be
+   reworked to consume the execution instead (as the `Chat` component's `stream()` now does).
+
+ * A tool-calling round adds one assistant message per turn — text, thinking blocks and tool calls
+   together — instead of splitting it. Code asserting on the message bag's shape needs updating.
+
+AI Bundle
+---------
+
+ * The `keep_tool_messages` agent option has been renamed to `exclude_tool_messages` to match the
+   `excludeToolMessages` argument of the `Agent` it configures. The option name was inverted
+   against its behavior since that argument was flipped in 0.4, so `keep_tool_messages: true`
+   was in fact *excluding* tool messages from the conversation history. Rename the option to keep the
+   current behavior:
+
+   ```diff
+    # config/packages/ai.yaml
+    ai:
+        agent:
+            my_agent:
+   -            keep_tool_messages: true
+   +            exclude_tool_messages: true
+   ```
+
+   The default (`false`, tool messages are preserved) is unchanged.
+
+Chat
+----
+
+ * `ChatStreamListener` has been removed. `Chat::stream()` now consumes the agent's execution itself: it yields the
+   streamed deltas and persists the assistant message, including the result metadata, once the stream is complete.
+   Since `AgentInterface::call()` no longer returns a `StreamResult` (see the Agent section), there is no stream to
+   attach the listener to anymore.
+
+ * `Chat::stream()` persists the assistant turn whole — a `Thinking` part now survives where plain text
+   was stored. Code reading persisted history must expect structured content.
+
+MCP Bundle
+----------
+
+ * The bundle now supports several MCP servers per application, so every server-related option moved
+   under a named entry in `mcp.servers`. **Capabilities are no longer exposed automatically**: each
+   server declares what it exposes, and `['*']` is the explicit "everything of that kind" — that is the
+   1:1 migration of the previous behavior:
+
+   ```diff
+    # config/packages/mcp.yaml
+    mcp:
+   -    app: 'my-app'
+   -    version: '1.0.0'
+   -    description: 'My MCP server'
+   -    instructions: 'Use this server for time calculations.'
+   -    pagination_limit: 50
+   -    client_transports:
+   -        stdio: true
+   -        http: true
+   -    http:
+   -        path: /_mcp
+   -        allowed_hosts: ['example.com']
+   -        session:
+   -            store: cache
+   -    apps:
+   -        enabled: true
+   +    servers:
+   +        default:
+   +            name: 'my-app'
+   +            version: '1.0.0'
+   +            description: 'My MCP server'
+   +            instructions: 'Use this server for time calculations.'
+   +            pagination_limit: 50
+   +            transports:
+   +                stdio: true
+   +                http: true
+   +            http:
+   +                path: /_mcp
+   +                allowed_hosts: ['example.com']
+   +            session:
+   +                store: cache
+   +            registry: '*'
+   ```
+
+   Option by option: `app` became `servers.<name>.name` (defaulting to the configuration key),
+   `client_transports` became `servers.<name>.transports` (its `http` option now defaults to `true`),
+   `http.session` moved up to `servers.<name>.session` (it was never HTTP-specific — a STDIO server
+   uses it too), and `apps.enabled` was replaced by the `servers.<name>.registry.apps` list
+   (`enabled: false` → omit it, the auto/`true` modes → `apps: ['*']`).
+
+   `http.path` now defaults to `/mcp/<name>` instead of `/_mcp`. The default is always derived from the
+   server name, so that adding a second server can never move an existing endpoint; set `http.path`
+   explicitly to keep the old URL.
+
+   The required `registry:` option decides what a server exposes. Give it one list to cover every kind
+   of capability, or a map to narrow each kind separately. Entries match a service id, a class name, or
+   a namespace prefix (written with a trailing backslash):
+
+   ```yaml
+   mcp:
+       servers:
+           public:
+               http: { path: /mcp }
+               registry:
+                   tools: ['App\Mcp\Public\']
+                   resources: ['*']
+           editors:
+               http: { path: /mcp/editors }
+               registry: '*'
+           reporting:
+               http: { path: /mcp/reporting }
+               registry: ['App\Mcp\Reporting\']   # every kind, from one namespace
+   ```
+
+   A pattern that matches no service *at all* on its server is a compile-time error — practically
+   always a typo. Matching only some kinds is fine, which is what makes the single-list form usable:
+   few applications carry all five kinds under one namespace. The reverse is allowed on purpose too —
+   a service carrying an MCP attribute that no server lists is simply not exposed, and `debug:mcp`
+   reports those under "Not exposed by any server".
+
+ * The per-server services replace their singleton counterparts: `mcp.registry`, `mcp.server.builder`,
+   `mcp.server`, `mcp.session.store`, `mcp.middleware_factory` and `mcp.server.controller` became
+   `mcp.server.<name>.registry`, `mcp.server.<name>.builder`, `mcp.server.<name>`,
+   `mcp.server.<name>.session.store`, `mcp.server.<name>.middleware_factory` and
+   `mcp.server.<name>.controller`. Autowire a specific server with `Mcp\Server $<name>Server`.
+
+   Session storage is now isolated per server by default (`%kernel.cache_dir%/mcp-sessions/<name>` and
+   the `mcp-<name>-` cache prefix), and two servers resolving to the same storage is rejected at compile
+   time: session ids are not namespaced by server, so a shared store would let a session created on a
+   public server be accepted by a firewalled one.
+
+ * The route name `_mcp_endpoint` became `_mcp_endpoint_<name>`. The `config/routes.yaml` entry
+   (`resource: .`, `type: mcp`) is unchanged.
+
+ * `mcp:server` gained an optional server argument (`bin/console mcp:server editors`), required as soon
+   as more than one server enables the STDIO transport — one process can serve only one of them.
+   `debug:mcp` gained a `--server` option to restrict its output to a single server.
+
+ * A configured MCP client is autowired under its own name, not under `<name>Client`. Rename the
+   argument to match:
+
+   ```diff
+    public function __construct(
+   -    private McpClientInterface $researchClient,
+   +    private McpClientInterface $research,
+    ) {
+    }
+   ```
+
+   The same alias backs `#[Target('research')]`, which is the form the bundle's documentation shows and
+   the one to use when the argument is named for its role rather than for the client:
+
+   ```php
+   public function __construct(
+       #[Target('research')] private McpClientInterface $client,
+   ) {
+   }
+   ```
+
+   A single configured client also answers a plain `McpClientInterface` type hint, unchanged.
+
+ * **Every HTTP server now also serves the 2026-07-28 revision**, on the endpoint it already had. The
+   SDK builds a dispatcher per era and the transport routes each request, so no configuration turns
+   this on — and an existing server gets it by upgrading. That revision removed server-initiated
+   requests, so a tool, prompt or resource handler calling `$gateway->sample()` or
+   `$gateway->listRoots()` now fails for clients speaking it ("This protocol revision has no
+   server-initiated requests"), while continuing to work for handshake-era clients on the same
+   endpoint. Take what those handlers need through tool arguments, resource URIs or server
+   configuration instead, or guard the calls with `$gateway->supportsSampling()` /
+   `$gateway->supportsRoots()`.
+
+   Until the handlers are ready, list only handshake-era revisions to refuse the modern era outright:
+
+   ```yaml
+   # config/packages/mcp.yaml
+   mcp:
+       servers:
+           api:
+               protocol_versions: ['2025-11-25'] # handshake era only
+               registry: '*'
+   ```
+
+   Elicitation survived, as a multi round-trip request: `$gateway->elicit()` keeps working unchanged.
+   A handler that elicits *more than once* now needs `servers.<name>.request_state.key` (at least 32
+   bytes), because without a session the answers to the earlier asks travel through the client and are
+   signed. Roots, sampling and MCP logging are deprecated by the same revision (SEP-2577), and
+   `mcp/sdk` 0.8 triggers a deprecation for each configured handler — including the one behind
+   `clients.<name>.forward_server_logs`, which defaults to `true`.
+
+Mate
+----
+
+ * Skills are now copied into `.agents/skills/mate-<name>/` instead of being symlinked into
+   `vendor/`, and `.claude/skills/` mirrors them with relative symlinks. Both folders are generated
+   output that `mate skills:install` rebuilds from source on every run, so stop editing them by hand
+   — to own a skill's content, set `'mode' => 'override'` for it in `mate/extensions.php` and edit
+   your copy under `mate/skills/<name>/` instead. Because they are now plain copies rather than
+   symlinks into `vendor/`, committing them is safe and recommended: an upstream skill change then
+   shows up as a reviewable diff. Mate does not add them to your `.gitignore`.
+
+ * All per-skill state now lives in `mate/extensions.php`. `enabled` and `mode`
+   (`managed` or `override`) are yours to edit; `state`, `source`, `source_hash`, `hash` and
+   `targets` are written by `mate skills:install` and rewritten on every run. If you ran a `0.13`
+   development build, delete the now-unused `mate/skills.lock.php` — it is neither read nor written
+   anymore.
+
+ * Mate no longer runs an MCP server; it is now a plain CLI that coding agents invoke directly.
+   The `mcp/sdk` dependency, the `serve`/`stop` commands and the whole MCP server runtime have
+   been removed. Remove any `mate serve`/`mate stop` usage and delete the generated `mcp.json`
+   and `.mcp.json` from your project — agents should run the `mate` commands instead.
+
+ * `mate init` no longer generates `mcp.json`, `.mcp.json` or the Codex wrappers (`bin/codex`,
+   `bin/codex.bat`). It now writes CLI-oriented agent instructions (`mate/AGENT_INSTRUCTIONS.md`
+   and the managed block in `AGENTS.md`). Point your coding agent at those instructions instead
+   of an MCP server configuration.
+
+ * The tool/resource commands were renamed:
+
+   ```diff
+   -vendor/bin/mate mcp:tools:list
+   -vendor/bin/mate mcp:tools:inspect <tool>
+   -vendor/bin/mate mcp:tools:call <tool> '{"limit": 1}'
+   -vendor/bin/mate mcp:resources:read <uri>
+   +vendor/bin/mate tools:list
+   +vendor/bin/mate tools:inspect <tool>
+   +vendor/bin/mate tools:call <tool> --limit=1
+   +vendor/bin/mate resources:read <uri>
+   ```
+
+   `tools:call` now takes tool parameters as long options instead of a positional JSON object.
+   Use `--<param>=<value>` (booleans may be passed as a bare `--<flag>`), or pass a full JSON
+   object via `--json='{...}'` for complex/array-valued parameters.
+
+ * Custom tools, resources and resource templates now use native Mate attributes instead of the
+   `mcp/sdk` ones. Replace the attribute imports on your `mate/src/` classes:
+
+   ```diff
+   -use Mcp\Capability\Attribute\McpTool;
+   -use Mcp\Capability\Attribute\McpResource;
+   -use Mcp\Capability\Attribute\McpResourceTemplate;
+   +use Symfony\AI\Mate\Attribute\MateTool;
+   +use Symfony\AI\Mate\Attribute\MateResource;
+   +use Symfony\AI\Mate\Attribute\MateResourceTemplate;
+
+   -#[McpTool(name: 'my-tool', description: '...')]
+   +#[MateTool(name: 'my-tool', description: '...')]
+    public function myTool(int $limit = 10): string { /* ... */ }
+   ```
+
+   The parameters are otherwise the same (`name`, `title`, `description` for tools;
+   `uri`/`uriTemplate`, `name`, `title`, `description`, `mimeType` for resources), and input
+   schemas are still derived from the method signature plus `@param` PHPDoc. Two differences to
+   watch for:
+
+   * `name` is **required** on `#[MateTool]`; it no longer defaults to the method name.
+   * The attributes may only be placed on a **method**, no longer on a class.
+
+   Getting either wrong makes the attribute fail to construct, and discovery then skips the whole
+   file with only a log line, so the tools simply stop appearing in `tools:list`. Run
+   `vendor/bin/mate tools:list` after migrating to confirm everything is still there.
+
+ * Prompts are gone. There is no Mate equivalent of `#[McpPrompt]`, `debug:capabilities` no
+   longer accepts `--type=prompt` and no longer reports a prompt count. Move the content of a
+   prompt method into a skill (`mate skills:install`) or into your project's `AGENTS.md`.
+
+ * `symfony-services` no longer returns the bare `id => class` map. It now answers with the map
+   under `services`, plus `count` and `truncated`, and lists at most `limit` entries (default 100)
+   so an unfiltered call cannot fill the context window. Together with the `untrusted_data`
+   envelope that all tool responses gained, a script reading the old shape needs two extra hops:
+
+   ```diff
+   -$services = json_decode($output, true);
+   +$services = json_decode($output, true)['untrusted_data']['services'];
+   ```
+
+   In a multi-kernel application the result stays nested per context, so each context carries its
+   own `services`, `count` and `truncated`:
+   `json_decode($output, true)['untrusted_data']['admin']['services']`.
+
+   The tool also fails now, instead of answering with an empty result, when no container has been
+   dumped yet. That case used to be indistinguishable from "no service matched"; warm the cache
+   (`bin/console cache:warmup`) in the environment you are inspecting.
+
+ * An unknown `--format` value is rejected instead of falling back to the human-readable default.
+   A script passing anything other than the formats a command lists now gets an error and a
+   non-zero exit code rather than a table it cannot parse.
+
+ * `mate/config.php` gained two parameters, and `mate init` fills them in for new projects.
+   `mate.invocation` is the command your coding agent must use (for example
+   `ddev exec vendor/bin/mate`); it is written into `mate/AGENT_INSTRUCTIONS.md` and the managed
+   `AGENTS.md` block, so the wrapper reaches the agent that has to type it. `mate.php_version`
+   records the runtime, and Mate refuses to start under a different major.minor, because it would
+   otherwise report on a runtime that is not your application's. `init`, `list`, `help` and
+   `completion` print a warning instead of refusing.
+
+   **An existing project gets neither parameter, and therefore neither behavior.** `discover` does
+   not add them, `mate.invocation` stays the bare `vendor/bin/mate` and the interpreter check stays
+   off. Add both by hand; do not re-run `vendor/bin/mate init` for this, because accepting its
+   overwrite prompt replaces `mate/config.php` with the template and drops any services you
+   registered in it:
+
+   ```diff
+    // mate/config.php
+    $container->parameters()
+   +    // The command your coding agent must use, wrapper included.
+   +    ->set('mate.invocation', 'ddev exec vendor/bin/mate')
+   +
+   +    // The major.minor your application runs on. Leave it out to keep Mate runnable under any
+   +    // interpreter, which is what an upgraded project does until you set it.
+   +    ->set('mate.php_version', '8.3')
+    ;
+   ```
+
+   This matters most where the application does not run on the host: under DDEV, Docker or the
+   Symfony CLI, an unpinned Mate started on the host reads the host's runtime and reports on
+   something that is not the application under test.
+
+ * The Monolog bridge's `monolog-tail` tool takes a `limit` parameter instead of `lines`, matching
+   `monolog-search` and `monolog-context-search`:
+
+   ```diff
+   -vendor/bin/mate tools:call monolog-tail --lines=50
+   +vendor/bin/mate tools:call monolog-tail --limit=50
+   ```
+
+Platform
+--------
+
+ * The Gemini and VertexAI bridges now yield a single `ToolCallComplete` delta at the end of a stream,
+   carrying all function calls of the response, instead of one `ToolCallComplete` per streamed
+   `functionCall` part. Consumers collecting tool calls across several deltas can rely on the single
+   batch instead:
+
+   ```diff
+   -$toolCalls = [];
+    foreach ($result->asStream() as $delta) {
+        if ($delta instanceof ToolCallComplete) {
+   -        $toolCalls = array_merge($toolCalls, $delta->getToolCalls());
+   +        $toolCalls = $delta->getToolCalls();
+        }
+    }
+   ```
+
+   Multi-candidate responses (`candidateCount` > 1) are the exception and keep their previous shape: their
+   deltas are wrapped in a `ChoiceDelta`, carrying one `ToolCallComplete` per function call, without
+   `ToolCallStart` and without a terminal batch. A consumer walking `ChoiceDelta::getDeltas()` still has to
+   merge those.
+
+ * `Result\Stream\ListenerInterface` gained an `onError()` method, dispatched with the new
+   `Result\Stream\ErrorEvent`. Listeners not extending
+   `AbstractStreamListener` must add the method:
+
+   ```diff
+   +use Symfony\AI\Platform\Result\Stream\ErrorEvent;
+
+    final class MyStreamListener implements ListenerInterface
+    {
+        public function onComplete(CompleteEvent $event): void
+        {
+            // ...
+        }
+   +
+   +    public function onError(ErrorEvent $event): void
+   +    {
+   +        // ...
+   +    }
+    }
+   ```
+
 UPGRADE FROM 0.11 to 0.12
 =========================
 

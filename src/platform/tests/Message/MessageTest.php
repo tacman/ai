@@ -16,7 +16,9 @@ use Symfony\AI\Platform\Exception\InvalidArgumentException;
 use Symfony\AI\Platform\Message\Content\CodeExecution;
 use Symfony\AI\Platform\Message\Content\ComputerCall;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
+use Symfony\AI\Platform\Message\Content\CustomToolCall;
 use Symfony\AI\Platform\Message\Content\ExecutableCode;
+use Symfony\AI\Platform\Message\Content\File;
 use Symfony\AI\Platform\Message\Content\FileSearch;
 use Symfony\AI\Platform\Message\Content\ImageUrl;
 use Symfony\AI\Platform\Message\Content\LocalShellCall;
@@ -30,6 +32,7 @@ use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Result\BinaryResult;
 use Symfony\AI\Platform\Result\CodeExecutionResult;
 use Symfony\AI\Platform\Result\ComputerCallResult;
+use Symfony\AI\Platform\Result\CustomToolCallResult;
 use Symfony\AI\Platform\Result\ExecutableCodeResult;
 use Symfony\AI\Platform\Result\FileSearchResult;
 use Symfony\AI\Platform\Result\LocalShellCallResult;
@@ -37,6 +40,7 @@ use Symfony\AI\Platform\Result\McpApprovalRequestResult;
 use Symfony\AI\Platform\Result\McpCallResult;
 use Symfony\AI\Platform\Result\McpListToolsResult;
 use Symfony\AI\Platform\Result\MultiPartResult;
+use Symfony\AI\Platform\Result\ObjectResult;
 use Symfony\AI\Platform\Result\TextResult;
 use Symfony\AI\Platform\Result\ThinkingResult;
 use Symfony\AI\Platform\Result\ToolCall;
@@ -178,13 +182,14 @@ final class MessageTest extends TestCase
             new McpApprovalRequestResult('deepwiki', 'ask', '{"q":1}', 'mcpr_1'),
             new ComputerCallResult(['type' => 'click'], 'call_1', [], 'cu_1', 'completed'),
             new LocalShellCallResult(['bash', '-lc', 'ls'], 'call_2', 'lsh_1', 'completed'),
+            new CustomToolCallResult('x_search', 'latest AI news', 'ctc_1', 'completed'),
             new TextResult('Visible answer.'),
         ]);
 
         $message = Message::ofAssistant($result);
 
         $parts = $message->getContent();
-        $this->assertCount(8, $parts);
+        $this->assertCount(9, $parts);
 
         $this->assertInstanceOf(WebSearch::class, $parts[0]);
         $this->assertSame('latest AI news', $parts[0]->getQuery());
@@ -211,12 +216,32 @@ final class MessageTest extends TestCase
         $this->assertInstanceOf(LocalShellCall::class, $parts[6]);
         $this->assertSame(['bash', '-lc', 'ls'], $parts[6]->getCommand());
 
-        $this->assertInstanceOf(Text::class, $parts[7]);
+        $this->assertInstanceOf(CustomToolCall::class, $parts[7]);
+        $this->assertSame('x_search', $parts[7]->getName());
+        $this->assertSame('latest AI news', $parts[7]->getInput());
+        $this->assertSame('ctc_1', $parts[7]->getId());
+        $this->assertSame('completed', $parts[7]->getStatus());
+
+        $this->assertInstanceOf(Text::class, $parts[8]);
+    }
+
+    public function testCreateAssistantMessageFromBinaryResultKeepsItAsAFile()
+    {
+        $result = new MultiPartResult([
+            BinaryResult::fromBase64(base64_encode('binary'), 'image/png'),
+            new ToolCallResult([new ToolCall('id1', 'tool1')]),
+        ]);
+
+        $content = Message::ofAssistant($result)->getContent();
+
+        $this->assertInstanceOf(File::class, $content[0]);
+        $this->assertSame('image/png', $content[0]->getFormat());
+        $this->assertInstanceOf(ToolCall::class, $content[1]);
     }
 
     public function testCreateAssistantMessageFromUnsupportedResultThrows()
     {
-        $result = BinaryResult::fromBase64(base64_encode('binary'), 'image/png');
+        $result = new ObjectResult(new \stdClass());
 
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage(\sprintf('Unsupported assistant message part of type "%s".', $result::class));
@@ -228,7 +253,7 @@ final class MessageTest extends TestCase
     {
         $result = new MultiPartResult([
             new TextResult('Visible answer.'),
-            BinaryResult::fromBase64(base64_encode('binary'), 'image/png'),
+            new ObjectResult(new \stdClass()),
         ]);
 
         $this->expectException(InvalidArgumentException::class);

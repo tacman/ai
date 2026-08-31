@@ -58,6 +58,96 @@ Options
 As with the Platform component, you can pass options to the agent when running it. These options configure the agent's
 behavior, for example available tools to execute, or are forwarded to the underlying platform and model.
 
+Execution
+---------
+
+:method:`Symfony\\AI\\Agent\\Agent::call` returns a lazy :class:`Symfony\\AI\\Agent\\Execution\\Execution`. The
+execution *is* the result it produces, so the simplest usage reads the answer straight off it - the example at the
+top of this page does exactly that. Beyond that, the same object reports every step the agent takes - each model
+request, each tool call, and each streamed delta - as an update when you iterate it, which is what you need to show
+progress to a user while the agent is still working::
+
+    use Symfony\AI\Agent\Execution\Update\Progress;
+    use Symfony\AI\Agent\Execution\Update\Result;
+
+    foreach ($agent->call('What time is it?') as $update) {
+        if ($update instanceof Progress) {
+            echo $update->getMessage().\PHP_EOL; // "Invoking model.", 'Executing tool "clock".', ...
+        }
+
+        if ($update instanceof Result) {
+            echo $update->getResult()->getContent().\PHP_EOL;
+        }
+    }
+
+The same execution can be consumed with callbacks, and ``getResult()`` drives it to completion and returns the final
+result::
+
+    $result = $agent->call('What time is it?')
+        ->onProgress(fn (Progress $progress) => $logger->info($progress->getMessage()))
+        ->getResult();
+
+The callbacks are invoked however the execution is consumed - iterated, streamed or read as a result - so they are a
+way to observe a run whose result is handled elsewhere.
+
+Like the platform's ``DeferredResult``, the execution offers typed accessors that narrow the result to what you
+expect - ``asText()``, ``asObject()``, ``asBinary()``, ``asFile()``, ``asDataUri()`` and ``asToolCalls()`` - and throw
+when the agent produced something else. A multi-part result containing a single part of the expected type, e.g. a reasoning part
+next to the answer, is narrowed to that part::
+
+    $answer = $agent->call('What time is it?')->asText();
+
+Reading the result (``getContent()``, ``getResult()``, ``asText()``, ...) is idempotent, but an execution runs the agent
+including its side effects, so it can only be *iterated* once. Call ``call()`` again for a new execution.
+
+Iterating fits when you drive the loop yourself, e.g. to stream updates to a client, while callbacks fit when you
+would read the result anyway and just want to observe the run on the side. See the
+`execution-iterable.php <https://github.com/symfony/ai/blob/main/examples/agent/execution-iterable.php>`_ and
+`execution-callbacks.php <https://github.com/symfony/ai/blob/main/examples/agent/execution-callbacks.php>`_
+examples for both.
+
+.. note::
+
+    The tool-calling loop is part of a single execution: the agent keeps invoking the model and executing the tools
+    it requests until the model answers without asking for further tools.
+
+Streaming
+~~~~~~~~~
+
+With the ``stream`` option, the model's answer arrives token by token. ``getContent()`` then yields the platform's
+deltas instead of the assembled answer::
+
+    use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
+
+    $result = $agent->call('Tell me a story.', ['stream' => true]);
+
+    foreach ($result->getContent() as $delta) {
+        echo $delta->getText();
+    }
+
+The typed stream accessors save you the filtering: ``asStream()`` yields every delta, ``asTextStream()`` only the
+text deltas and ``asStreamedObject()`` the progressively populated object of a streamed structured output::
+
+    foreach ($agent->call('Tell me a story.', ['stream' => true])->asTextStream() as $delta) {
+        echo $delta->getText();
+    }
+
+Once the stream is drained, the execution resolves to the assembled answer like a non-streamed one: ``getResult()``
+returns the final result, and a streamed structured output ends with the object, so ``asObject()`` works on it as
+well.
+
+Iterating the execution instead reports each delta as a ``Progress`` update of the ``delta`` stage, next to the
+model-request and tool-call updates::
+
+    foreach ($agent->call('Tell me a story.', ['stream' => true]) as $update) {
+        if ($update instanceof Progress && 'delta' === $update->getStage() && $update->getPayload() instanceof TextDelta) {
+            echo $update->getPayload()->getText();
+        }
+    }
+
+Streaming and tool calling compose: when the model streams a tool call, the agent executes it and streams the next
+round into the very same execution.
+
 Tools
 -----
 
@@ -65,20 +155,17 @@ To integrate LLMs with your application, Symfony AI supports tool calling out of
 called by the LLM to provide additional features or process data. Within a single agent call the LLM can request a chain
 of tool calls, where the result of one call may lead the model to request another.
 
-To control token costs and prevent infinite loops, the :class:`Symfony\\AI\\Agent\\Toolbox\\AgentProcessor` caps the
-number of tool-calling iterations per agent call. By default the limit is ``50``; once it is exceeded the processor
-throws a :class:`Symfony\\AI\\Agent\\Exception\\MaxIterationsExceededException`. Adjust the cap, or disable it entirely
-by passing ``null`` (unbounded), via the ``maxToolCalls`` parameter::
+To control token costs and prevent infinite loops, the agent caps the number of tool-calling iterations per agent
+call. By default the limit is ``50``; once it is exceeded the agent throws a
+:class:`Symfony\\AI\\Agent\\Exception\\MaxIterationsExceededException`. Adjust the cap, or disable it entirely by
+passing ``null`` (unbounded), via the ``maxToolCalls`` parameter::
 
-    use Symfony\AI\Agent\Toolbox\AgentProcessor;
+    $agent = new Agent($platform, $model, toolbox: $toolbox, maxToolCalls: 75); // raise the cap
+    $agent = new Agent($platform, $model, toolbox: $toolbox, maxToolCalls: null); // unbounded (no limit)
 
-    $toolProcessor = new AgentProcessor($toolbox, maxToolCalls: 75); // raise the cap
-    $toolProcessor = new AgentProcessor($toolbox, maxToolCalls: null); // unbounded (no limit)
-
-Tool calling can be enabled by registering the processors in the agent::
+Tool calling can be enabled by passing a toolbox to the agent::
 
     use Symfony\AI\Agent\Agent;
-    use Symfony\AI\Agent\Toolbox\AgentProcessor;
     use Symfony\AI\Agent\Toolbox\Toolbox;
 
     // Platform instantiation
@@ -86,9 +173,22 @@ Tool calling can be enabled by registering the processors in the agent::
     $yourTool = new YourTool();
 
     $toolbox = new Toolbox([$yourTool]);
-    $toolProcessor = new AgentProcessor($toolbox);
 
-    $agent = new Agent($platform, $model, inputProcessors: [$toolProcessor], outputProcessors: [$toolProcessor]);
+    $agent = new Agent($platform, $model, toolbox: $toolbox);
+
+When the model calls a tool, the agent runs the tool loop and appends the exchange to the
+message bag: the assistant turn the provider produced - its text, thinking blocks and tool
+calls as one message - followed by the tool results.
+
+Carry the final answer into the next turn by passing the result itself to
+:method:`Symfony\\AI\\Platform\\Message\\Message::ofAssistant`, which keeps the thinking
+blocks and signatures providers validate when the conversation is replayed::
+
+    $execution = $agent->call($messages);
+
+    $messages->add(Message::ofAssistant($execution->getResult()));
+
+Streamed results work the same way, see :doc:`the Platform component </components/platform>`.
 
 Custom tools can basically be any class, but must configure by the :class:`Symfony\\AI\\Agent\\Toolbox\\Attribute\\AsTool` attribute::
 
@@ -215,7 +315,7 @@ To leverage JSON Schema validation rules, configure the :class:`Symfony\\AI\\Pla
          * @param array<string> $categories List of valid categories
          */
         public function __invoke(
-            #[Schema(pattern: '/([a-z0-1]){5}/')]
+            #[Schema(pattern: '^[a-z0-1]{5}$')]
             string $name,
             #[Schema(minimum: 0, maximum: 10)]
             int $number,
@@ -230,7 +330,12 @@ See attribute class :class:`Symfony\\AI\\Platform\\Contract\\JsonSchema\\Attribu
 
 .. note::
 
-    Please be aware, that this is only converted in a JSON Schema for the LLM to respect, but not validated by Symfony AI itself.
+    ``pattern`` follows the JSON Schema convention: a plain regular expression without PCRE delimiters
+    (e.g. ``'^[a-z0-9]{5}$'``).
+
+By itself, ``#[Schema]`` is only converted into a JSON Schema for the LLM to respect, it is not enforced by Symfony AI.
+To reject tool calls whose arguments don't actually satisfy these constraints, register the
+:class:`Symfony\\AI\\Agent\\Toolbox\\EventListener\\ValidateToolCallArgumentsListener`, see `Tool Call Argument Validation`_.
 
 Defining Schema from File
 .........................
@@ -374,6 +479,25 @@ to the event dispatcher that is passed to :class:`Symfony\\AI\\Agent\\Toolbox\\T
 This makes the toolbox throw :class:`Symfony\\AI\\Agent\\Toolbox\\Exception\\InvalidToolCallArgumentsException` before the tool is invoked if any of the
 arguments did not pass validation. When using the AI Bundle, the event listener is registered automatically and validation happens out-of-the-box.
 
+The listener validates both kinds of parameters:
+
+* Object parameters (like ``Person`` above), using the Symfony Validator constraints declared on their properties;
+* Scalar and array parameters carrying a ``#[Schema]`` attribute, using its runtime-enforceable keywords (``pattern``, ``minLength``/``maxLength``,
+  ``minimum``/``maximum``/``exclusiveMinimum``/``exclusiveMaximum``, ``multipleOf``, ``minItems``/``maxItems``, ``uniqueItems``, ``enum`` and ``const``).
+  This closes the gap described in the note above: a tool call whose ``reference`` argument doesn't match its ``#[Schema(pattern: ...)]`` is rejected
+  instead of silently reaching the tool::
+
+      #[AsTool('get_order', 'Get the status of an order by its reference')]
+      final class GetOrderTool
+      {
+          public function __invoke(
+              #[Schema(pattern: '^ORD-\d{4}-\d{4}$')]
+              string $reference,
+          ): string {
+              // Only ever reached with a well-formed reference, e.g. "ORD-2026-0042"
+          }
+      }
+
 See `Tool Call Argument Validation`_ for a complete example.
 
 Polymorphic Parameters with DiscriminatorMap
@@ -447,15 +571,13 @@ To gracefully handle errors that occur during tool calling, e.g. wrong tool name
 to the LLM::
 
     use Symfony\AI\Agent\Agent;
-    use Symfony\AI\Agent\Toolbox\AgentProcessor;
     use Symfony\AI\Agent\Toolbox\FaultTolerantToolbox;
 
     // Platform, LLM & Toolbox instantiation
 
     $toolbox = new FaultTolerantToolbox($innerToolbox);
-    $toolProcessor = new AgentProcessor($toolbox);
 
-    $agent = new Agent($platform, $model, inputProcessors: [$toolProcessor], outputProcessors: [$toolProcessor]);
+    $agent = new Agent($platform, $model, toolbox: $toolbox);
 
 If you want to expose the underlying error to the LLM, you can throw a custom exception that implements :class:`Symfony\\AI\\Agent\\Toolbox\\Exception\\ToolExecutionExceptionInterface`::
 
@@ -499,13 +621,14 @@ Tool Sources
 ~~~~~~~~~~~~
 
 Some tools bring in data to the agent from external sources, like search engines or APIs. Those sources can be exposed
-by enabling `includeSources` as argument of the :class:`Symfony\\AI\\Agent\\Toolbox\\AgentProcessor`::
+by enabling `includeSources` as argument of the :class:`Symfony\\AI\\Agent\\Agent`::
 
-    use Symfony\AI\Agent\Toolbox\AgentProcessor;
+    use Symfony\AI\Agent\Agent;
     use Symfony\AI\Agent\Toolbox\Toolbox;
 
     $toolbox = new Toolbox([new MyTool()]);
-    $toolProcessor = new AgentProcessor($toolbox, includeSources: true);
+
+    $agent = new Agent($platform, $model, toolbox: $toolbox, includeSources: true);
 
 In the tool implementation sources can be added by implementing the
 :class:`Symfony\\AI\\Agent\\Toolbox\\Source\\HasSourcesInterface` in combination with the trait
@@ -611,10 +734,10 @@ Excluding Tool Messages from MessageBag
 ---------------------------------------
 
 Sometimes you might wish to exclude the tool messages (:class:`Symfony\\AI\\Platform\\Message\\AssistantMessage` containing :class:`Symfony\\AI\\Platform\\Result\\ToolCall` parts and :class:`Symfony\\AI\\Platform\\Message\\ToolCallMessage`
-containing the result) in the context. Enable the ``excludeToolMessages`` flag of the toolbox' :class:`Symfony\\AI\\Agent\\Toolbox\\AgentProcessor`
+containing the result) in the context. Enable the ``excludeToolMessages`` flag of the :class:`Symfony\\AI\\Agent\\Agent`
 to ensure those messages will be removed from your :class:`Symfony\\AI\\Platform\\Message\\MessageBag`::
 
-    use Symfony\AI\Agent\Toolbox\AgentProcessor;
+    use Symfony\AI\Agent\Agent;
     use Symfony\AI\Agent\Toolbox\Toolbox;
 
     // Platform instantiation
@@ -630,9 +753,8 @@ to ensure those messages will be removed from your :class:`Symfony\\AI\\Platform
     $tool = new MyTool();
 
     $toolbox = new Toolbox([$tool]);
-    $toolProcessor = new AgentProcessor($toolbox, excludeToolMessages: true);
 
-    $agent = new Agent($platform, $model, inputProcessors: [$toolProcessor], outputProcessors: [$toolProcessor]);
+    $agent = new Agent($platform, $model, toolbox: $toolbox, excludeToolMessages: true);
     $result = $agent->call($messages);
     // $messages will now exclude the tool messages
 
@@ -661,7 +783,6 @@ more accurate and context-aware results. Therefore, the component provides a bui
 
     use Symfony\AI\Agent\Agent;
     use Symfony\AI\Agent\Bridge\SimilaritySearch\SimilaritySearch;
-    use Symfony\AI\Agent\Toolbox\AgentProcessor;
     use Symfony\AI\Agent\Toolbox\Toolbox;
     use Symfony\AI\Platform\Message\Message;
     use Symfony\AI\Platform\Message\MessageBag;
@@ -672,8 +793,7 @@ more accurate and context-aware results. Therefore, the component provides a bui
     $retriever = new Retriever($store, $vectorizer);
     $similaritySearch = new SimilaritySearch($retriever);
     $toolbox = new Toolbox([$similaritySearch]);
-    $processor = new AgentProcessor($toolbox);
-    $agent = new Agent($platform, $model, [$processor], [$processor]);
+    $agent = new Agent($platform, $model, toolbox: $toolbox);
 
     $messages = new MessageBag(
         Message::forSystem(<<<PROMPT

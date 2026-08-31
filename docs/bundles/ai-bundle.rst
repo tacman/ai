@@ -105,6 +105,7 @@ Advanced Example with Multiple Agents
                     - 'Symfony\AI\Agent\Bridge\Wikipedia\Wikipedia'
                 fault_tolerant_toolbox: false # Disables fault tolerant toolbox, default is true
                 max_tool_calls: 75 # Cap of tool-calling iterations per agent call (default 50); set to null to disable the limit
+                exclude_tool_messages: true # Drops tool call and tool result messages from the conversation history, default is false
             search_agent:
                 platform: 'ai.platform.perplexity'
                 model: 'sonar'
@@ -470,7 +471,7 @@ Configure the prompt with a file path:
                 prompt:
                     file: '%kernel.project_dir%/prompts/assistant.txt'
 
-The file can be in any text format (.txt, .json, .md, etc.). The entire content of the file will be used as the system prompt text.
+The file can be in any text format (.txt, .json, .md, etc.). The entire content of the file will be used as the system prompt text. The file may contain ``{placeholder}`` markers, which are replaced at call time when matching ``template_vars`` are provided in the agent input.
 
 Example Text File
 .................
@@ -1413,11 +1414,11 @@ Speech is disabled by default and can be disabled when needed with ``speech: fal
 Using the result
 ~~~~~~~~~~~~~~~~
 
-When TTS is configured, the decorated agent returns the speech result
-(a :class:`Symfony\\AI\\Platform\\Result\\BinaryResult`) directly. The original text from the LLM is available
+When TTS is configured, the decorated agent's execution resolves to the speech result
+(a :class:`Symfony\\AI\\Platform\\Result\\BinaryResult`). The original text from the LLM is available
 via the result's metadata (under the ``text`` key)::
 
-    $result = $agent->call($messages);
+    $result = $agent->call($messages)->getResult();
 
     $result->getMetadata()->get('text');    // text from the LLM
     $result->getContent();                  // raw audio bytes

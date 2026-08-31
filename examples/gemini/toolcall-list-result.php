@@ -10,7 +10,6 @@
  */
 
 use Symfony\AI\Agent\Agent;
-use Symfony\AI\Agent\Toolbox\AgentProcessor;
 use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Platform\Bridge\Gemini\Factory;
@@ -34,8 +33,7 @@ final class EuropeanCapitalsTool
 $platform = Factory::createPlatform(env('GEMINI_API_KEY'), http_client());
 
 $toolbox = new Toolbox([new EuropeanCapitalsTool()], logger: logger());
-$processor = new AgentProcessor($toolbox);
-$agent = new Agent($platform, 'gemini-2.5-flash', [$processor], [$processor]);
+$agent = new Agent($platform, 'gemini-2.5-flash', toolbox: $toolbox);
 
 $messages = new MessageBag(
     Message::forSystem('Use the available tool to answer.'),
@@ -43,4 +41,4 @@ $messages = new MessageBag(
 );
 $result = $agent->call($messages);
 
-echo $result->getContent().\PHP_EOL;
+echo $result->asText().\PHP_EOL;

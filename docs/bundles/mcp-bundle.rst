@@ -15,8 +15,11 @@ Installation
 Usage
 -----
 
-At first, you need to decide whether your application should act as a MCP server or client. Both can be configured in
-the ``mcp`` section of your ``config/packages/mcp.yaml`` file.
+An application can act as an MCP **server** (exposing tools, prompts and resources to clients), as an MCP
+**client** (consuming remote MCP servers), or as both. The two live side by side in the ``mcp`` section of
+``config/packages/mcp.yaml``: servers under ``servers:``, clients under ``clients:``. Both keys take named
+entries, so an application can expose several servers and use several clients at once.
+
 You also need to add few lines in the routing configuration for this bundle:
 
 .. code-block:: yaml
@@ -30,8 +33,28 @@ You also need to add few lines in the routing configuration for this bundle:
 Act as Server
 ~~~~~~~~~~~~~
 
-To use your application as an MCP server, exposing tools, prompts, resources, and resource templates to clients like `Claude Desktop`_, you need to configure in the
-``client_transports`` section the transports you want to expose to clients. You can use either STDIO or HTTP.
+To use your application as an MCP server, exposing tools, prompts, resources, and resource templates to
+clients like `Claude Desktop`_, declare a server under ``servers:``. Each server names the transports it
+offers (STDIO, HTTP or both) and the capabilities it exposes:
+
+.. code-block:: yaml
+
+    # config/packages/mcp.yaml
+    mcp:
+        servers:
+            default:
+                name: 'my-app'
+                transports:
+                    stdio: true
+                    http: true
+                http:
+                    path: /mcp
+                registry: '*'         # expose every registered capability
+
+A server exposes **only what its** ``registry:`` **lists**. It takes either one list covering every kind
+of capability, or a map narrowing each kind separately. Entries are service ids, class names, namespace
+prefixes (written with a trailing backslash) or the ``*`` wildcard, as described in
+*Exposing capabilities* below.
 
 Creating MCP Capabilities
 .........................
@@ -46,11 +69,15 @@ Tools
 Actions that can be executed::
 
     use Mcp\Capability\Attribute\McpTool;
+    use Mcp\Capability\Attribute\Schema;
 
     class CurrentTimeTool
     {
         #[McpTool(name: 'current-time')]
-        public function getCurrentTime(string $format = 'Y-m-d H:i:s'): string
+        public function getCurrentTime(
+            #[Schema(description: 'PHP date format string. Default: Y-m-d H:i:s')]
+            string $format = 'Y-m-d H:i:s'
+        ): string
         {
             return (new \DateTime('now', new \DateTimeZone('UTC')))->format($format);
         }
@@ -128,6 +155,108 @@ compiled container. Classes that are not registered as services (for example exc
 ``services.yaml`` or shipped by a third-party package) must be registered as services to be exposed.
 For fully custom registration logic you can implement ``Mcp\Capability\Registry\Loader\LoaderInterface``;
 implementations are autoconfigured with the ``mcp.loader`` tag and run when the server is built.
+
+Exposing capabilities
+.....................
+
+Carrying an attribute makes a class *available*; a server's capability lists decide which of them it
+*exposes*. Each list entry matches one of:
+
+* ``'*'`` — every registered element of that kind;
+* ``App\Mcp\SearchTool`` — that exact class name, or a service id for services registered under one;
+* ``App\Mcp\Editor\`` — every element whose class or service id starts with that namespace.
+
+.. code-block:: yaml
+
+    mcp:
+        servers:
+            default:
+                registry:
+                    tools:
+                        - 'App\Mcp\Tool\'          # a whole namespace
+                        - 'App\Mcp\SearchTool'      # a single class
+                        - 'app.mcp.legacy_lookup'    # a custom service id
+                    prompts: ['*']
+                    # resources, resource_templates and the app list default to [] — nothing exposed
+
+When every kind comes from the same place, give ``registry`` the list directly instead of repeating it
+five times:
+
+.. code-block:: yaml
+
+    # config/packages/mcp.yaml
+    mcp:
+        servers:
+            default:
+                registry: ['App\Mcp\']   # every kind, from this namespace
+            everything:
+                registry: '*'             # every kind, everywhere
+
+.. note::
+
+    In YAML, write namespace prefixes in single quotes (or unquoted). Inside double quotes every
+    backslash has to be doubled.
+
+``registry:`` is required and must end up with at least one non-empty kind, and a pattern that matches no service fails at
+compile time — that is nearly always a typo. The reverse is allowed on purpose: a service carrying an
+MCP attribute that no server lists (a tool shipped by a third-party bundle, say) is simply not exposed.
+Run ``debug:mcp`` to see those listed under *Not exposed by any server*.
+
+Multiple Servers
+................
+
+Because ``servers:`` is a map, one application can expose several MCP servers on different routes, each
+with its own identity and capability set. A common shape is a public server next to a privileged one:
+
+.. code-block:: yaml
+
+    # config/packages/mcp.yaml
+    mcp:
+        servers:
+            public:
+                name: 'acme'
+                transports: { http: true }
+                http:
+                    path: /mcp
+                    allowed_hosts: ['acme.example']
+                registry:
+                    tools: ['App\Mcp\Public\']
+                    resources: ['*']
+
+            editors:
+                name: 'acme-editors'
+                instructions: 'Editorial tooling. Requires an authenticated editor.'
+                transports: { http: true }
+                http:
+                    path: /mcp/editors
+                registry:
+                    tools: ['*']
+                    prompts: ['*']
+
+Access control is plain Symfony security — the routes have distinct, stable paths, so a firewall or an
+``access_control`` rule targets them directly:
+
+.. code-block:: yaml
+
+    # config/packages/security.yaml
+    security:
+        access_control:
+            - { path: ^/mcp/editors, roles: ROLE_EDITOR }
+
+Each server gets its own registry, session store and HTTP route (named ``_mcp_endpoint_<name>``), and its
+own services under ``mcp.server.<name>.*``. Autowire a specific server with ``Mcp\Server $editorsServer``.
+
+.. caution::
+
+    Give every server its own session storage. Session ids are not namespaced by server, so two servers
+    sharing a store would accept each other's sessions — across a firewall boundary that is a privilege
+    escalation. The defaults already isolate them (``%kernel.cache_dir%/mcp-sessions/<name>`` for the file
+    store, the ``mcp-<name>-`` prefix for the cache and framework stores), and a configuration that makes
+    two servers share a store is rejected when the container is compiled.
+
+If ``http.path`` is not set, it defaults to ``/mcp/<name>``. That default is always derived from the
+server's name rather than from how many servers exist, so adding a second server can never silently move
+the first one's endpoint.
 
 Attribute Placement Patterns
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -242,15 +371,20 @@ You can declare CSP and permission requirements for the iframe directly on the a
         geolocation: true,
     )]
 
-The MCP Apps extension is enabled automatically as soon as one ``#[AsMcpApp]`` class exists. Use the
-``apps.enabled`` option to force it on or off:
+The MCP Apps extension is enabled on a server as soon as it exposes at least one ``#[AsMcpApp]`` class,
+which its ``apps:`` list decides like any other capability:
 
 .. code-block:: yaml
 
     # config/packages/mcp.yaml
     mcp:
-        apps:
-            enabled: true # null (default) = auto-enable when an app is registered; true/false forces it
+        servers:
+            default:
+                registry:
+                    apps: ['*']                  # every app; [] (the default) exposes none
+            editors:
+                registry:
+                    apps: ['App\Mcp\App\Editor\'] # only these
 
 Rendering with Twig (HTML-over-the-wire)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -347,10 +481,13 @@ render the result yourself, but the declarative attributes cover the common case
 Transport Types
 ...............
 
-The MCP Bundle supports two transport types for server communication:
+Each server declares its transports under ``transports:``:
 
-- **STDIO Transport** - For command-line clients (e.g., ``symfony console mcp:server``)
-- **HTTP Transport** - For web-based clients and MCP Inspector using streamable HTTP connections
+- **STDIO Transport** (``stdio``, default ``false``) - For command-line clients, served by
+  ``symfony console mcp:server <name>``. A process owns one STDIN/STDOUT pair, so one invocation serves
+  exactly one server; the argument may be omitted when only one server enables STDIO.
+- **HTTP Transport** (``http``, default ``true``) - For web-based clients and MCP Inspector, using
+  streamable HTTP connections on that server's route.
 
 The HTTP transport uses the MCP SDK's ``StreamableHttpTransport`` which supports:
 
@@ -369,8 +506,10 @@ public MCP server, configure the allowed hosts:
 .. code-block:: yaml
 
     mcp:
-        http:
-            allowed_hosts: ['example.com', 'mcp.example.com'] # Replaces the default localhost allowlist
+        servers:
+            default:
+                http:
+                    allowed_hosts: ['example.com', 'mcp.example.com'] # Replaces the default localhost allowlist
 
 Alternatively, disable the protection entirely (for example when the server sits behind a
 reverse proxy that already validates the ``Host`` header) by setting it to ``false``:
@@ -378,46 +517,52 @@ reverse proxy that already validates the ``Host`` header) by setting it to ``fal
 .. code-block:: yaml
 
     mcp:
-        http:
-            allowed_hosts: false
+        servers:
+            default:
+                http:
+                    allowed_hosts: false
 
 Session Storage
 ...............
 
-The MCP Bundle supports four types of session storage for the HTTP transport:
+The MCP Bundle supports four types of session storage, configured per server. Every server needs its own
+storage — see the caution in `Multiple Servers`_.
 
 **File Storage** (default) - Stores sessions on the filesystem:
 
 .. code-block:: yaml
 
     mcp:
-        http:
-            session:
-                store: file
-                directory: '%kernel.cache_dir%/mcp-sessions'
-                ttl: 3600
+        servers:
+            default:
+                session:
+                    store: file
+                    directory: '%kernel.cache_dir%/mcp-sessions/default' # defaults to this
+                    ttl: 3600
 
 **Memory Storage** - Stores sessions in memory (non-persistent):
 
 .. code-block:: yaml
 
     mcp:
-        http:
-            session:
-                store: memory
-                ttl: 3600
+        servers:
+            default:
+                session:
+                    store: memory
+                    ttl: 3600
 
 **PSR-16 Cache Storage** - Stores sessions in any PSR-16 compliant cache (Redis, Doctrine, APCu, etc.):
 
 .. code-block:: yaml
 
     mcp:
-        http:
-            session:
-                store: cache
-                cache_pool: 'cache.mcp.sessions' # Reference to your cache pool service (PSR-16)
-                prefix: 'mcp-' # Optional prefix for cache keys
-                ttl: 3600
+        servers:
+            default:
+                session:
+                    store: cache
+                    cache_pool: 'cache.mcp.sessions' # Reference to your cache pool service (PSR-16)
+                    prefix: 'mcp-default-' # Optional; defaults to "mcp-<name>-"
+                    ttl: 3600
 
 By default, if you don't configure a custom cache pool, the bundle automatically creates ``cache.mcp.sessions`` as a PSR-16 wrapper around Symfony's default ``cache.app`` pool.
 
@@ -444,29 +589,326 @@ See the `Symfony Cache documentation`_ for more details on configuring cache poo
 **Framework Storage** - Uses Symfony's ``SessionHandlerInterface`` for session persistence::
 
     mcp:
-        http:
-            session:
-                store: framework
-                prefix: 'mcp-' # Optional prefix for session keys
-                ttl: 3600
+        servers:
+            default:
+                session:
+                    store: framework
+                    prefix: 'mcp-default-' # Optional; defaults to "mcp-<name>-"
+                    ttl: 3600
 
 This wraps the configured Symfony session handler (e.g. Redis, database, filesystem — whatever
 your application uses for HTTP sessions) with a JSON envelope for application-level TTL.
 Expired sessions are cleaned up lazily on read.
 
+The Modern Era
+..............
+
+The 2026-07-28 revision drops the ``initialize`` handshake and the session that went with it: every
+request describes itself, so any worker can answer any request, and no long-running connection is
+needed.
+
+Both eras are served **on the same endpoint**, with nothing to configure. The SDK builds a dispatcher
+per era, and the HTTP transport classifies every request before anything else looks at it: an envelope
+claiming a modern revision goes to the modern dispatcher, the ``initialize`` handshake and its
+session's later requests go to the other. A client picks nothing.
+
+STDIO carries the handshake era alone — it has no per-request envelope to classify — so a server
+configured for both transports simply serves the modern era over HTTP only.
+
+By default the HTTP endpoint supports every revision the SDK supports and negotiates with the client.
+Narrow the supported revisions through ``protocol_versions``:
+
+.. code-block:: yaml
+
+    # config/packages/mcp.yaml
+    mcp:
+        servers:
+            api:
+                protocol_versions: ['2025-11-25', '2026-07-28']
+                http:
+                    path: /mcp
+                registry: '*'
+
+Each era takes what belongs to it. The modern revisions listed become the only ones that leg answers
+for; listing none of them refuses the modern era, leaving the handshake one alone. A handshake-era
+revision pins the handshake to exactly that one — the SDK either negotiates over everything it knows
+or is pinned to a single revision, so narrowing that era to a subset is rejected when the container is
+compiled.
+
+The options below tune the modern-era leg. They are inert for handshake-era clients, which keep being
+served exactly as before. The converse does not hold: the modern leg is on for every server, including
+one written before the revision existed, and it drops things the handshake era offers.
+
+.. caution::
+
+    **The 2026-07-28 revision has no server-initiated requests.** Sampling and roots were removed with
+    it, so a handler calling ``$gateway->sample()`` or ``$gateway->listRoots()`` fails for a
+    2026-07-28 client — *"This protocol revision has no server-initiated requests: sampling and roots
+    were removed with it, so take what you need through tool arguments, resource URIs or server
+    configuration instead"* — while the same handler keeps working for handshake-era clients on the
+    same endpoint. Both calls are also deprecated as of ``mcp/sdk`` 0.8 (SEP-2577), as is
+    ``$gateway->log()``.
+
+    Take what such a handler needs through tool arguments, resource URIs or server configuration
+    instead, or guard the call with ``$gateway->supportsSampling()`` / ``$gateway->supportsRoots()``,
+    which report what the client of the current request declared. Elicitation is the one ask that
+    survived, as a multi round-trip request; see *Request State* below.
+
+    Until the handlers are ready, ``protocol_versions`` is the opt-out: list only handshake-era
+    revisions and the server refuses the modern era altogether.
+
+    .. code-block:: yaml
+
+        # config/packages/mcp.yaml
+        mcp:
+            servers:
+                api:
+                    protocol_versions: ['2025-11-25'] # handshake era only, no modern leg
+                    registry: '*'
+
+Request State
+^^^^^^^^^^^^^
+
+A handler that needs another round trip has nowhere to keep its progress once sessions are gone, so
+the state travels through the client and is signed to keep it honest:
+
+.. code-block:: yaml
+
+    mcp:
+        servers:
+            api:
+                request_state:
+                    key: '%env(MCP_REQUEST_STATE_KEY)%'
+                    ttl: 600 # seconds a minted state stays valid
+
+The key must be at least 32 bytes — below that the signature protecting the state is forgeable, so a
+shorter literal is refused when the container is compiled, and the SDK refuses one arriving from an
+env variable at runtime. **The same value must reach every process that might serve the retry**: a
+per-worker random key makes the follow-up request fail signature validation.
+
+Two kinds of handler need it. One returns an ``InputRequiredResult`` itself. The other simply calls
+``$gateway->elicit()``: on the modern leg the ask ends the request and the client re-sends the whole
+call with the answer, so a handler that asks more than once has to carry the earlier answers to the
+next round, and carrying them is what needs the key. A handler that asks exactly once never mints
+state and works without one. Missing the key, the ask is answered with a JSON-RPC internal error and
+the reason is logged on the ``mcp`` channel.
+
+Cache Hints
+^^^^^^^^^^^
+
+Without a session the client caches instead, and the revision expects the server to say for how long.
+``ttl_ms: 0`` (the default) refuses caching:
+
+.. code-block:: yaml
+
+    mcp:
+        servers:
+            api:
+                cache:
+                    ttl_ms: 5000
+                    scope: private # or "public"
+                    methods:
+                        'tools/list': { ttl_ms: 60000, scope: public }
+                        'resources/read': { ttl_ms: 1000 }
+
+Use ``public`` only for answers that do not vary by caller — anything shaped by the current user must
+stay ``private``.
+
+Subscriptions
+^^^^^^^^^^^^^
+
+``subscriptions/listen`` replaces the held-open HTTP GET stream. Delivery needs a bus, and the choice
+depends on your runtime:
+
+.. code-block:: yaml
+
+    mcp:
+        servers:
+            api:
+                subscriptions:
+                    bus: cache # none (default), memory, or cache
+                    cache_pool: 'cache.mcp.notifications'
+                    lifetime: 30.0 # seconds before the server closes a stream gracefully
+
+Under PHP-FPM the process publishing a notification is not the one holding the stream, so ``memory``
+cannot reach it — use ``cache``. ``memory`` suits a single-process runtime; ``lifetime: 0`` holds the
+stream until the client or the runtime ends it.
+
+``cache.mcp.notifications`` is auto-created as a PSR-16 wrapper around ``cache.app`` when you leave it
+at its default, exactly as the session store is. Each server namespaces its own keys inside that pool,
+so two servers can share it without reading each other's notifications.
+
+Only registry changes — the four ``list_changed`` notifications — are published for you. Everything
+else, ``notifications/resources/updated`` above all, is your application publishing it. Inject the
+server's bus to do that::
+
+    use Mcp\Schema\Notification\ResourceUpdatedNotification;
+    use Mcp\Server\Subscription\NotificationBusInterface;
+
+    class DocumentSaver
+    {
+        public function __construct(
+            private NotificationBusInterface $apiNotificationBus,
+        ) {
+        }
+
+        public function save(Document $document): void
+        {
+            // ...
+            $this->apiNotificationBus->publish(new ResourceUpdatedNotification($document->uri()));
+        }
+    }
+
+The argument name follows the server name, as ``$defaultNotificationBus`` for a server called
+``default``; the service id is ``mcp.server.<name>.notification_bus``.
+
 Act as Client
 ~~~~~~~~~~~~~
 
-.. warning::
+To consume remote MCP servers, declare a client under ``clients:``. A client is a named group of server
+connections: it carries the identity your application advertises during the handshake, and lists the
+remote ``servers`` it talks to over STDIO (a child process) or HTTP:
 
-    Not implemented yet, but planned for the future.
+.. code-block:: yaml
 
-To use your application as an MCP client, integrating other MCP servers, you need to configure the ``servers`` you want
-to connect to. You can use either STDIO or HTTP as transport methods.
+    # config/packages/mcp.yaml
+    mcp:
+        clients:
+            research:
+                client_info:
+                    name: 'acme-research'
+                    version: '1.0.0'
+                servers:
+                    github:
+                        transport: http
+                        url: 'https://api.githubcopilot.com/mcp/'
+                        headers:
+                            Authorization: 'Bearer %env(GITHUB_MCP_TOKEN)%'
+                    filesystem:
+                        transport: stdio
+                        command: ['npx', '-y', '@modelcontextprotocol/server-filesystem', '/tmp']
+
+            simple:
+                servers:
+                    github:
+                        transport: http
+                        url: 'https://api.githubcopilot.com/mcp/'
+
+Several clients can reach the same remote server; each keeps its own connection, since identity,
+timeouts and handlers are per client. Use a YAML anchor to avoid repeating a definition:
+
+.. code-block:: yaml
+
+    mcp:
+        clients:
+            research:
+                servers:
+                    github: &github
+                        transport: http
+                        url: 'https://api.githubcopilot.com/mcp/'
+            simple:
+                servers:
+                    github: *github
 
 You can find a list of example Servers in the `MCP Server List`_.
 
-Tools of those servers are available in your `AI Bundle`_ configuration and usable in your agents.
+Using a Client
+..............
+
+Each client is available as ``Symfony\AI\McpBundle\Client\McpClientInterface``, autowirable by the
+parameter name or with ``#[Target]``. Its connections implement
+``Symfony\AI\McpBundle\Client\ServerConnectionInterface``::
+
+    use Symfony\AI\McpBundle\Client\McpClientInterface;
+    use Symfony\Component\DependencyInjection\Attribute\Target;
+
+    class ResearchService
+    {
+        public function __construct(
+            #[Target('research')] private McpClientInterface $client,
+        ) {
+        }
+
+        public function run(string $path): string
+        {
+            $connection = $this->client->get('filesystem');
+
+            foreach ($connection->getTools() as $tool) {
+                // $tool is an Mcp\Schema\Tool
+            }
+
+            $result = $connection->callTool('read_file', ['path' => $path]);
+
+            return $result->content[0]->text;
+        }
+    }
+
+A client is also iterable, which is handy for fanning a question out over every server it knows::
+
+    foreach ($this->client as $name => $connection) {
+        $tools[$name] = $connection->getTools();
+    }
+
+When exactly one client is configured, a plain ``McpClientInterface`` type hint resolves to it.
+
+Connection Lifecycle
+....................
+
+You never call ``connect()``. A connection opens on its first request and closes on kernel reset, so
+resolving or iterating a client costs nothing until a request is actually made. That matters most for
+the STDIO transport, where connecting spawns a child process: a Messenger worker therefore starts a
+fresh process per message rather than carrying a stale one between them. Call ``disconnect()`` on a
+connection (or on the client, for all of them) to close early; it reconnects transparently afterwards.
+
+Failures surface as bundle exceptions naming the client and server:
+``Symfony\AI\McpBundle\Exception\ConnectionException`` when the handshake fails, and
+``RemoteCallException`` when a request does, both implementing
+``Symfony\AI\McpBundle\Exception\ExceptionInterface``.
+
+The HTTP transport uses the application's PSR-18 client (``psr18.http_client``, provided by
+``symfony/http-client``) unless the ``http_client`` option points at another service.
+
+Server-initiated Requests
+.........................
+
+A remote server can ask the client to run a completion (*sampling*), to prompt the user
+(*elicitation*), or for the filesystem roots it may work in (*roots*). Point the matching option at a
+service implementing the SDK's callback interface; each capability is advertised only when a handler
+backs it, because advertising one without a handler earns a "method not found" from the client:
+
+.. code-block:: yaml
+
+    mcp:
+        clients:
+            research:
+                roots: 'App\Mcp\RootsHandler'            # Mcp\Client\Handler\Request\RootsCallbackInterface
+                sampling: 'App\Mcp\SamplingHandler'      # Mcp\Client\Handler\Request\SamplingCallbackInterface
+                elicitation: 'App\Mcp\ElicitationHandler' # Mcp\Client\Handler\Request\ElicitationCallbackInterface
+                capabilities:
+                    roots_list_changed: true
+                servers:
+                    github: { transport: http, url: 'https://api.githubcopilot.com/mcp/' }
+
+When the set of roots changes, tell the server with ``$connection->sendRootsListChanged()``.
+
+.. caution::
+
+    Roots, sampling and MCP logging are deprecated as of protocol revision 2026-07-28 (SEP-2577), with
+    2027-07-28 as the earliest removal. ``mcp/sdk`` 0.8 triggers a deprecation when the handler behind
+    each of them is instantiated, so an application still using them sees one per configured handler.
+    Because ``forward_server_logs`` defaults to ``true``, a client emits the logging one without opting
+    into anything; set it to ``false`` to configure no logging handler at all. The replacements are the
+    ones the revision names: directories through tool arguments or resource URIs rather than roots, an
+    LLM provider's API directly rather than sampling, and stderr or OpenTelemetry rather than MCP
+    logging. Elicitation is not deprecated.
+
+Besides the tool, prompt and resource calls, a connection also exposes
+``$connection->complete($ref, $argument)`` to complete one argument of a prompt or resource template,
+and ``$connection->getProtocolVersion()`` for the revision negotiated with that server (``null`` until
+the first request opens the connection).
+
+Logging notifications received from remote servers are written to the ``mcp`` logger channel; set
+``forward_server_logs: false`` to drop them.
 
 Configuration
 -------------
@@ -475,55 +917,114 @@ Configuration
 
     # config/packages/mcp.yaml
     mcp:
-        app: 'app' # Application name to be exposed to clients
-        version: '1.0.0' # Application version to be exposed to clients
-        description: 'A sample MCP server for time management.' # Application description to be exposed to clients
-        icons:
-            - src: 'https://example.com/icon.png' # Application icon URL
-              mime_type: 'image/png' # MIME type of the icon
-              sizes: ['64x64'] # Sizes of the icon
-        website_url: 'https://example.com' # Application website URL
-        pagination_limit: 50 # Maximum number of items returned per list request (default: 50)
-        instructions: | # Instructions describing server purpose and usage context (for LLMs)
-            This server provides time management capabilities for developers.
-
-            Use when working with timestamps, time zones, or time-based calculations.
-            All timestamps are in UTC unless specified otherwise.
-
-            Example contexts: logging, debugging, time-sensitive operations.
-
-        # MCP Apps (interactive HTML UI resources, registered with #[AsMcpApp])
-        apps:
-            enabled: ~ # null = auto-enable when at least one app exists; true/false forces it
-
-        client_transports:
-            stdio: true # Enable STDIO via command
-            http: true # Enable HTTP transport via controller
-
-        # HTTP transport configuration (optional)
-        http:
-            path: /_mcp # HTTP endpoint path (default: /_mcp)
-            session:
-                store: file # Session store type: 'file', 'memory', 'cache', or 'framework' (default: file)
-                directory: '%kernel.cache_dir%/mcp-sessions' # Directory for file store (default: cache_dir/mcp-sessions)
-                cache_pool: 'cache.mcp.sessions' # Cache pool service for cache store (default: cache.mcp.sessions)
-                prefix: 'mcp-' # Prefix for cache keys (default: 'mcp-')
-                ttl: 3600 # Session TTL in seconds (default: 3600)
-
-        # Not supported yet
+        # MCP servers this application exposes
         servers:
-            name:
-                transport: 'stdio' # Transport method to use, either 'stdio' or 'http'
-                stdio:
-                    command: 'php /path/bin/console mcp:server' # Command to execute to start the server
-                    arguments: [] # Arguments to pass to the command
+            default:
+                name: 'app' # Name advertised to clients (default: the configuration key)
+                version: '1.0.0' # Version advertised to clients
+                description: 'A sample MCP server for time management.' # Description advertised to clients
+                icons:
+                    - src: 'https://example.com/icon.png' # Icon URL
+                      mime_type: 'image/png' # MIME type of the icon
+                      sizes: ['64x64'] # Sizes of the icon
+                website_url: 'https://example.com' # Website URL advertised to clients
+                pagination_limit: 50 # Maximum number of items returned per list request (default: 50)
+                instructions: | # Instructions describing server purpose and usage context (for LLMs)
+                    This server provides time management capabilities for developers.
+
+                    Use when working with timestamps, time zones, or time-based calculations.
+
+                transports:
+                    stdio: false # Serve over STDIO via "mcp:server <name>" (default: false)
+                    http: true # Serve over HTTP via a controller and route (default: true)
+
                 http:
-                    url: 'http://localhost:8000/_mcp' # URL to HTTP endpoint of MCP server
+                    path: /mcp # HTTP endpoint path (default: /mcp/<name>)
+                    allowed_hosts: ['example.com'] # DNS rebinding allowlist; false disables the protection
+
+                # Revisions this server answers for, in either era. Unset (the default) inherits
+                # the SDK's own support. Listing no modern revision refuses the modern era; a
+                # handshake-era revision pins the handshake to it.
+                protocol_versions: ['2025-11-25', '2026-07-28']
+
+                request_state: # Signs the state a multi-round-trip answer carries through the client
+                    key: '%env(MCP_REQUEST_STATE_KEY)%' # Required when a handler asks for more input; 32 bytes minimum
+                    ttl: 600 # Seconds a minted state stays valid (default: 600)
+
+                cache: # Cache hints the modern-era leg puts on its answers
+                    ttl_ms: 0 # Default freshness in milliseconds; 0 (default) refuses caching
+                    scope: private # 'private' (default) or 'public'
+                    methods: # Per-method overrides
+                        'tools/list': { ttl_ms: 60000, scope: public }
+
+                subscriptions: # Delivery for "subscriptions/listen" streams
+                    bus: none # 'none' (default), 'memory' or 'cache'
+                    cache_pool: 'cache.mcp.notifications' # PSR-16 service for the 'cache' bus
+                    lifetime: 30.0 # Seconds a stream is held; 0 means until the client or runtime ends it
+
+                session: # The handshake era's sessions; the modern era has none
+                    store: file # 'file', 'memory', 'cache' or 'framework' (default: file)
+                    directory: '%kernel.cache_dir%/mcp-sessions/default' # File store (default: cache_dir/mcp-sessions/<name>)
+                    cache_pool: 'cache.mcp.sessions' # Cache pool service for the cache store (PSR-16)
+                    prefix: 'mcp-default-' # Key prefix for the cache/framework stores (default: mcp-<name>-)
+                    ttl: 3600 # Session TTL in seconds (default: 3600)
+
+                # What this server exposes: service ids, class names, namespace prefixes or '*'.
+                # Required. Either one list for every kind (registry: ['App\Mcp\'], registry: '*')
+                # or the map below; each kind defaults to [], and at least one must be non-empty.
+                registry:
+                    tools: ['*']
+                    prompts: ['*']
+                    resources: ['*']
+                    resource_templates: ['*']
+                    apps: ['*'] # MCP Apps (interactive HTML UI resources, registered with #[AsMcpApp])
+
+        # MCP clients this application uses to reach remote MCP servers
+        clients:
+            research:
+                client_info: # Identity advertised during the initialize handshake
+                    name: 'acme-research' # (default: the configuration key)
+                    version: '1.0.0'
+                    description: null
+                # protocol_version: '2026-07-28' # MCP protocol version to negotiate (default: the SDK default)
+                capabilities:
+                    roots_list_changed: false # The "roots" capability itself follows the handler below
+                roots: null # Service id implementing RootsCallbackInterface; enables the capability
+                sampling: null # Service id implementing SamplingCallbackInterface; enables the capability
+                elicitation: null # Service id implementing ElicitationCallbackInterface; enables the capability
+                forward_server_logs: true # Write logging notifications to the "mcp" channel
+
+                # Defaults for every server of this client; each may override them
+                init_timeout: 30
+                request_timeout: 120
+                max_retries: 3
+
+                servers:
+                    github:
+                        transport: http # 'stdio' or 'http'
+                        url: 'https://api.githubcopilot.com/mcp/' # Required for the http transport
+                        headers:
+                            Authorization: 'Bearer %env(GITHUB_MCP_TOKEN)%'
+                        http_client: null # Service id of a PSR-18 client (default: psr18.http_client)
+                        # max_sse_buffer_bytes: 1048576 # Bytes buffered per SSE event (default: the SDK value)
+                        request_timeout: 300 # Overrides the client-level value
+
+                    filesystem:
+                        transport: stdio
+                        # Required for the stdio transport; the first element is the program, not a shell string
+                        command: ['npx', '-y', '@modelcontextprotocol/server-filesystem', '/tmp']
+                        cwd: null # Working directory of the child process
+                        env: # Environment variables for the child process
+                            LOG_LEVEL: 'debug'
+                        inherit_env: true # Merge "env" over the current environment instead of replacing it
+                        # max_buffer_size: 1048576 # Bytes buffered per line (default: the SDK value)
 
 Logging Configuration
 ---------------------
 
-By default, MCP uses a dedicated logger channel that inherits your application's default logging configuration.
+By default, MCP uses a dedicated logger channel that inherits your application's default logging
+configuration. It carries both the server side and the outbound client traffic, including the logging
+notifications remote servers send back.
 To configure MCP-specific logging, add the following to your ``config/packages/monolog.yaml``:
 
 .. code-block:: yaml
@@ -560,26 +1061,49 @@ You can customize the logging level and destination according to your needs:
 Debug Command
 -------------
 
-The ``debug:mcp`` command lists all MCP capabilities registered with the server — useful to verify
-that an attributed class was actually picked up (only registered, autoconfigured services are):
+``debug:mcp`` is the one debug command for the bundle: it covers both the servers this application
+exposes and the clients it uses. Without options it lists the MCP capabilities each configured server
+exposes — useful to verify that an attributed class was actually picked up (it must be a registered,
+autoconfigured service *and* be matched by a server's capability list) — followed by a summary of the
+configured clients:
 
 .. code-block:: terminal
 
-    # list all tools, prompts, resources, and resource templates with their handlers
+    # list every server's tools, prompts, resources, and resource templates with their handlers
     $ php bin/console debug:mcp
+
+    # restrict the output to one server
+    $ php bin/console debug:mcp --server=editors
 
     # show the details of a single element, including the tool's input schema
     $ php bin/console debug:mcp current-time
 
+Its last section, *Not exposed by any server*, lists the services that carry an MCP attribute but that no
+server's capability list matches.
+
+The same command covers the client side. Both listings read the compiled container and open no
+connection; only ``--client`` connects, and it always disconnects afterwards:
+
+.. code-block:: terminal
+
+    # list the configured clients and their servers
+    $ php bin/console debug:mcp --clients
+
+    # connect and show the remote server's info, instructions, tools, prompts and resources
+    $ php bin/console debug:mcp --client=research --server=github
+
+``--server`` names a configured server on its own, and the client's remote server when combined with
+``--client``. It can be omitted when the client reaches exactly one server.
+
 Profiler
 --------
 
-When the Symfony Web Profiler is enabled, the MCP Bundle automatically adds a dedicated panel showing all registered MCP capabilities in your application:
+When the Symfony Web Profiler is enabled, the MCP Bundle automatically adds a dedicated panel showing the registered MCP capabilities of every configured server:
 
 .. image:: images/profiler-mcp.png
    :alt: MCP Profiler Panel
 
-The profiler displays:
+The profiler displays, per server:
 
 - **Tools**: All registered MCP tools with their descriptions and input schemas
 - **Prompts**: Available prompts with their arguments and requirements
@@ -629,5 +1153,4 @@ The events are simple marker events that notify when lists have changed, but don
 .. _`mcp/sdk`: https://github.com/modelcontextprotocol/php-sdk
 .. _`Claude Desktop`: https://claude.ai/download
 .. _`MCP Server List`: https://modelcontextprotocol.io/examples
-.. _`AI Bundle`: https://github.com/symfony/ai-bundle
 .. _`Symfony Cache documentation`: https://symfony.com/doc/current/components/cache.html

@@ -13,7 +13,6 @@ use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Tools\DsnParser;
 use Symfony\AI\Agent\Agent;
 use Symfony\AI\Agent\Bridge\SimilaritySearch\SimilaritySearch;
-use Symfony\AI\Agent\Toolbox\AgentProcessor;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Fixtures\Movies;
 use Symfony\AI\Platform\Bridge\Gemini\Factory;
@@ -60,8 +59,7 @@ $indexer->index($documents);
 $retriever = new Retriever($store, $vectorizer);
 $similaritySearch = new SimilaritySearch($retriever);
 $toolbox = new Toolbox([$similaritySearch], logger: logger());
-$processor = new AgentProcessor($toolbox);
-$agent = new Agent($platform, 'gemini-2.5-flash-lite', [$processor], [$processor]);
+$agent = new Agent($platform, 'gemini-2.5-flash-lite', toolbox: $toolbox);
 
 $messages = new MessageBag(
     Message::forSystem('Please answer all user questions only using SimilaritySearch function.'),
@@ -69,4 +67,4 @@ $messages = new MessageBag(
 );
 $result = $agent->call($messages);
 
-echo $result->getContent().\PHP_EOL;
+echo $result->asText().\PHP_EOL;

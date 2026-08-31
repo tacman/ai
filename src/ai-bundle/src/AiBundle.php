@@ -34,6 +34,7 @@ use Symfony\AI\Agent\Toolbox\Tool\Subagent;
 use Symfony\AI\Agent\Toolbox\ToolFactory\ChainFactory;
 use Symfony\AI\Agent\Toolbox\ToolFactory\MemoryToolFactory;
 use Symfony\AI\AiBundle\DependencyInjection\DebugCompilerPass;
+use Symfony\AI\AiBundle\DependencyInjection\FilePromptTemplateFactory;
 use Symfony\AI\AiBundle\DependencyInjection\ProcessorCompilerPass;
 use Symfony\AI\AiBundle\DependencyInjection\SchemaProviderValidationPass;
 use Symfony\AI\AiBundle\Exception\InvalidArgumentException;
@@ -93,6 +94,7 @@ use Symfony\AI\Platform\Capability;
 use Symfony\AI\Platform\Contract\JsonSchema\Provider\SchemaProviderInterface;
 use Symfony\AI\Platform\Exception\RuntimeException;
 use Symfony\AI\Platform\Message\Content\File;
+use Symfony\AI\Platform\Message\Template;
 use Symfony\AI\Platform\ModelCatalog\ModelCatalogInterface;
 use Symfony\AI\Platform\ModelClientInterface;
 use Symfony\AI\Platform\Platform;
@@ -1245,8 +1247,8 @@ final class AiBundle extends AbstractBundle
         $agentId = 'ai.agent.'.$name;
         $agentDefinition = (new Definition(Agent::class))
             ->addTag('ai.agent', ['name' => $name])
-            ->setArgument(0, new Reference($config['platform']))
-            ->setArgument(1, $config['model']);
+            ->setArgument('$platform', new Reference($config['platform']))
+            ->setArgument('$model', $config['model']);
 
         // TOOLBOX
         if ($config['tools']['enabled']) {
@@ -1271,15 +1273,12 @@ final class AiBundle extends AbstractBundle
                     ->setDecoratedService('ai.toolbox.'.$name, priority: -1024);
             }
 
-            $toolProcessorDefinition = (new ChildDefinition('ai.tool.agent_processor.abstract'))
-                ->replaceArgument(0, new Reference('ai.toolbox.'.$name))
-                ->replaceArgument(3, $config['keep_tool_messages'])
-                ->replaceArgument(4, $config['include_sources'])
-                ->replaceArgument(5, $config['max_tool_calls']);
-
-            $container->setDefinition('ai.tool.agent_processor.'.$name, $toolProcessorDefinition)
-                ->addTag('ai.agent.input_processor', ['agent' => $agentId, 'priority' => -10])
-                ->addTag('ai.agent.output_processor', ['agent' => $agentId, 'priority' => -10]);
+            $agentDefinition
+                ->setArgument('$toolbox', new Reference('ai.toolbox.'.$name))
+                ->setArgument('$maxToolCalls', $config['max_tool_calls'])
+                ->setArgument('$excludeToolMessages', $config['exclude_tool_messages'])
+                ->setArgument('$includeSources', $config['include_sources'])
+                ->setArgument('$eventDispatcher', new Reference('event_dispatcher', ContainerInterface::NULL_ON_INVALID_REFERENCE));
 
             // Define specific list of tools if are explicitly defined
             if ([] !== $config['tools']['services']) {
@@ -1317,11 +1316,14 @@ final class AiBundle extends AbstractBundle
             // Create prompt from file if configured, otherwise use text
             if (isset($config['prompt']['file'])) {
                 $filePath = $config['prompt']['file'];
-                // File::fromFile() handles validation, so no need to check here
-                // Use Definition with factory method because File objects cannot be serialized during container compilation
-                $prompt = (new Definition(File::class))
-                    ->setFactory([File::class, 'fromFile'])
+                // Keep the file path as a container argument so the prompt is read when the service is created.
+                $promptId = 'ai.agent.prompt.'.$name;
+                $templateDefinition = (new Definition(Template::class))
+                    ->setFactory([FilePromptTemplateFactory::class, 'create'])
                     ->setArguments([$filePath]);
+
+                $container->setDefinition($promptId, $templateDefinition);
+                $prompt = new Reference($promptId);
             } elseif (isset($config['prompt']['text'])) {
                 $promptText = $config['prompt']['text'];
 
@@ -1363,9 +1365,9 @@ final class AiBundle extends AbstractBundle
                 // Array configuration with service key - use the service directly
                 $memoryProviderReference = new Reference($memoryValue['service']);
             } else {
-                // String configuration - always create StaticMemoryProvider
+                // String configuration - always create StaticMemoryProvider, which expects a list of facts
                 $staticMemoryProviderDefinition = (new Definition(StaticMemoryProvider::class))
-                    ->setArguments([$memoryValue]);
+                    ->setArguments([[$memoryValue]]);
 
                 $staticMemoryServiceId = 'ai.agent.'.$name.'.static_memory_provider';
                 $container->setDefinition($staticMemoryServiceId, $staticMemoryProviderDefinition);
@@ -1380,10 +1382,9 @@ final class AiBundle extends AbstractBundle
         }
 
         $agentDefinition
-            ->setArgument(2, []) // placeholder until ProcessorCompilerPass process.
-            ->setArgument(3, []) // placeholder until ProcessorCompilerPass process.
-            ->setArgument(4, $name)
-            ->setArgument(5, new Reference('logger', ContainerInterface::IGNORE_ON_INVALID_REFERENCE))
+            ->setArgument('$inputProcessors', []) // placeholder until ProcessorCompilerPass process.
+            ->setArgument('$outputProcessors', []) // placeholder until ProcessorCompilerPass process.
+            ->setArgument('$name', $name)
         ;
 
         $container->setDefinition($agentId, $agentDefinition);
@@ -1482,6 +1483,7 @@ final class AiBundle extends AbstractBundle
                     ->setArguments([
                         new Reference($store['client']),
                         $store['collection'] ?? $name,
+                        isset($store['embedding_function']) ? new Reference($store['embedding_function']) : null,
                     ])
                     ->addTag('proxy', ['interface' => StoreInterface::class])
                     ->addTag('proxy', ['interface' => ManagedStoreInterface::class])

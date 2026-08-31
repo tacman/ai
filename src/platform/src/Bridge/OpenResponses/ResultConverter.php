@@ -25,6 +25,7 @@ use Symfony\AI\Platform\Model;
 use Symfony\AI\Platform\Result\BinaryResult;
 use Symfony\AI\Platform\Result\CodeExecutionResult;
 use Symfony\AI\Platform\Result\ComputerCallResult;
+use Symfony\AI\Platform\Result\CustomToolCallResult;
 use Symfony\AI\Platform\Result\ExecutableCodeResult;
 use Symfony\AI\Platform\Result\FileSearchResult;
 use Symfony\AI\Platform\Result\LocalShellCallResult;
@@ -39,8 +40,11 @@ use Symfony\AI\Platform\Result\Stream\Delta\MetadataDelta;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
 use Symfony\AI\Platform\Result\Stream\Delta\ThinkingComplete;
 use Symfony\AI\Platform\Result\Stream\Delta\ThinkingDelta;
+use Symfony\AI\Platform\Result\Stream\Delta\ThinkingSignature;
 use Symfony\AI\Platform\Result\Stream\Delta\ThinkingStart;
 use Symfony\AI\Platform\Result\Stream\Delta\ToolCallComplete;
+use Symfony\AI\Platform\Result\Stream\Delta\ToolCallStart;
+use Symfony\AI\Platform\Result\Stream\Delta\ToolInputDelta;
 use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\TextResult;
 use Symfony\AI\Platform\Result\ThinkingResult;
@@ -54,10 +58,12 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
  * @author Christopher Hertel <mail@christopher-hertel.de>
  *
  * @phpstan-type OutputMessage array{content: array<Refusal|OutputText>, id: string, role: string, type: 'message'}
- * @phpstan-type OutputText array{type: 'output_text', text: string}
+ * @phpstan-type OutputText array{type: 'output_text', text: string, annotations?: Annotation[]}
+ * @phpstan-type Annotation UrlCitation|array{type: string}
+ * @phpstan-type UrlCitation array{type: 'url_citation', url: string, title?: string, start_index?: int, end_index?: int}
  * @phpstan-type Refusal array{type: 'refusal', refusal: string}
  * @phpstan-type FunctionCall array{id?: string|null, arguments: string, call_id?: string|null, name: string, type: 'function_call'}
- * @phpstan-type Thinking array{summary: list<array{type: string, text?: string}>, id: string}
+ * @phpstan-type Thinking array{summary: list<array{type: string, text?: string}>, id: string, encrypted_content?: string|null}
  * @phpstan-type Error array{code?: string|null, type?: string|null, param?: string|null, message?: string|null}
  * @phpstan-type WebSearchCall array{type: 'web_search_call', id?: string, status?: string, action?: array{type?: string, query?: string, queries?: list<string>}}
  * @phpstan-type FileSearchCall array{type: 'file_search_call', id?: string, status?: string, queries?: list<string>, results?: list<array<string, mixed>>|null}
@@ -68,7 +74,8 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
  * @phpstan-type McpApprovalRequest array{type: 'mcp_approval_request', id?: string, server_label?: string, name?: string, arguments?: string}
  * @phpstan-type ComputerCall array{type: 'computer_call', id?: string, status?: string, call_id?: string, action?: array<string, mixed>, pending_safety_checks?: list<array{id: string, code?: string|null, message?: string|null}>}
  * @phpstan-type LocalShellCall array{type: 'local_shell_call', id?: string, status?: string, call_id?: string, action?: array{type?: string, command?: list<string>}}
- * @phpstan-type OutputItem OutputMessage|FunctionCall|Thinking|WebSearchCall|FileSearchCall|CodeInterpreterCall|ImageGenerationCall|McpCall|McpListTools|McpApprovalRequest|ComputerCall|LocalShellCall
+ * @phpstan-type CustomToolCall array{type: 'custom_tool_call', id?: string, status?: string, name: string, input: string}
+ * @phpstan-type OutputItem OutputMessage|FunctionCall|Thinking|WebSearchCall|FileSearchCall|CodeInterpreterCall|ImageGenerationCall|McpCall|McpListTools|McpApprovalRequest|ComputerCall|LocalShellCall|CustomToolCall
  */
 class ResultConverter implements ResultConverterInterface
 {
@@ -136,7 +143,7 @@ class ResultConverter implements ResultConverterInterface
 
         $results = $this->convertOutputArray($data[self::KEY_OUTPUT]);
 
-        if ([] === $results) {
+        if (!$this->containsContent($results)) {
             if ('incomplete' === ($data['status'] ?? null)) {
                 $reason = $data['incomplete_details']['reason'] ?? 'unknown';
                 if (!\is_string($reason) || '' === $reason) {
@@ -218,6 +225,20 @@ class ResultConverter implements ResultConverterInterface
     }
 
     /**
+     * @param ResultInterface[] $results
+     */
+    private function containsContent(array $results): bool
+    {
+        foreach ($results as $result) {
+            if (!$result instanceof ThinkingResult || null !== $result->getContent()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param array<OutputItem> $output
      *
      * @return ResultInterface[]
@@ -249,8 +270,9 @@ class ResultConverter implements ResultConverterInterface
         $type = $item['type'] ?? null;
 
         // Built-in server-side tool calls (web search, file search, code
-        // interpreter, image generation, computer use, local shell, hosted MCP)
-        // are reported as their own output items next to the assistant message.
+        // interpreter, image generation, computer use, local shell, hosted MCP,
+        // provider-specific custom tools) are reported as their own output items
+        // next to the assistant message, already resolved by the provider.
         // Convert them into typed results so consumers can introspect what the
         // model did, while the message item is still converted as usual.
         return match ($type) {
@@ -265,6 +287,7 @@ class ResultConverter implements ResultConverterInterface
             'mcp_call' => $this->convertMcpCall($item),
             'mcp_list_tools' => $this->convertMcpListTools($item),
             'mcp_approval_request' => $this->convertMcpApprovalRequest($item),
+            'custom_tool_call' => $this->convertCustomToolCall($item),
             default => throw new RuntimeException(\sprintf('Unsupported output type "%s".', $type)),
         };
     }
@@ -416,11 +439,30 @@ class ResultConverter implements ResultConverterInterface
         )];
     }
 
+    /**
+     * @param CustomToolCall $item
+     *
+     * @return list<CustomToolCallResult>
+     */
+    private function convertCustomToolCall(array $item): array
+    {
+        return [new CustomToolCallResult(
+            $item['name'],
+            $item['input'],
+            $item['id'] ?? null,
+            $item['status'] ?? null,
+        )];
+    }
+
     private function convertStream(RawResultInterface|RawHttpResult $result): \Generator
     {
         $currentThinking = null;
         /** @var array<string, ToolCall> $toolCalls */
         $toolCalls = [];
+        // Announced function calls, keyed by output item id, so the argument deltas of an item
+        // can be attributed to the call id that ToolCallStart was emitted with
+        /** @var array<string, array{id: string, name: string}> $announcedToolCalls */
+        $announcedToolCalls = [];
         $sawResponseEvent = false;
         $sawResponseCompleted = false;
         $sawToolCallComplete = false;
@@ -495,11 +537,46 @@ class ResultConverter implements ResultConverterInterface
                 $currentThinking = null;
             }
 
+            // A function call is announced before its arguments stream, which pins its position
+            // relative to the reasoning items and message content around it
+            if ('response.output_item.added' === $type && \is_array($event['item'] ?? null) && 'function_call' === ($event['item']['type'] ?? null)) {
+                /** @var FunctionCall $item */
+                $item = $event['item'];
+                $id = $item['call_id'] ?? $item['id'] ?? null;
+                $name = $item['name'] ?? null;
+
+                if (null !== $id && '' !== $id && null !== $name) {
+                    if (isset($item['id']) && '' !== $item['id']) {
+                        $announcedToolCalls[$item['id']] = ['id' => $id, 'name' => $name];
+                    }
+
+                    yield new ToolCallStart($id, $name);
+                }
+            }
+
+            // Argument deltas address the output item, not the call, so they are mapped back
+            // onto the announced call id; unannounced items stay silent until output_item.done
+            if ('response.function_call_arguments.delta' === $type && \is_string($event['delta'] ?? null)) {
+                $announced = $announcedToolCalls[$event['item_id'] ?? ''] ?? null;
+
+                if (null !== $announced) {
+                    yield new ToolInputDelta($announced['id'], $announced['name'], $event['delta']);
+                }
+            }
+
             if ('response.output_item.done' === $type && \is_array($event['item'] ?? null) && 'function_call' === ($event['item']['type'] ?? null)) {
                 /** @var FunctionCall $item */
                 $item = $event['item'];
                 $toolCall = $this->convertFunctionCall($item);
                 $toolCalls[$toolCall->getId()] = $toolCall;
+            }
+
+            // The full reasoning item (including encrypted_content when requested
+            // via include: ["reasoning.encrypted_content"]) is emitted as the
+            // thinking signature so that requests using "store" => false can
+            // replay it on subsequent turns.
+            if ('response.output_item.done' === $type && \is_array($event['item'] ?? null) && 'reasoning' === ($event['item']['type'] ?? null)) {
+                yield new ThinkingSignature(json_encode($event['item'], \JSON_THROW_ON_ERROR));
             }
 
             if ('response.completed' !== $type) {
@@ -570,7 +647,31 @@ class ResultConverter implements ResultConverterInterface
             return;
         }
 
-        yield new TextResult($content['text']);
+        $result = new TextResult($content['text']);
+
+        $citations = $this->extractCitations($content['annotations'] ?? []);
+        if ([] !== $citations) {
+            $result->getMetadata()->add('citations', $citations);
+        }
+
+        yield $result;
+    }
+
+    /**
+     * @param Annotation[] $annotations
+     *
+     * @return list<string>
+     */
+    private function extractCitations(array $annotations): array
+    {
+        $urls = [];
+        foreach ($annotations as $annotation) {
+            if ('url_citation' === ($annotation['type'] ?? null)) {
+                $urls[$annotation['url']] = true;
+            }
+        }
+
+        return array_keys($urls);
     }
 
     /**
@@ -603,10 +704,21 @@ class ResultConverter implements ResultConverterInterface
      */
     private function convertReasoning(array $item): \Generator
     {
+        // The serialized reasoning item doubles as the thinking signature so
+        // that requests using "store" => false can replay it on subsequent
+        // turns. It is attached to the first emitted result to avoid replay
+        // duplication.
+        $signature = json_encode($item, \JSON_THROW_ON_ERROR);
+
         foreach ($item['summary'] ?? [] as $entry) {
             if ('' !== ($entry['text'] ?? '')) {
-                yield new ThinkingResult($entry['text']);
+                yield new ThinkingResult($entry['text'], $signature);
+                $signature = null;
             }
+        }
+
+        if (null !== $signature && isset($item['encrypted_content'])) {
+            yield new ThinkingResult(null, $signature);
         }
     }
 
@@ -632,8 +744,8 @@ class ResultConverter implements ResultConverterInterface
      */
     private function isServerError(array $error): bool
     {
-        return \in_array($error['code'], ['server_error', 'internal_error'], true)
-            || \in_array($error['type'], ['server_error', 'internal_error'], true);
+        return \in_array($error['code'], ['server_error', 'internal_error', 'server_is_overloaded'], true)
+            || \in_array($error['type'], ['server_error', 'internal_error', 'service_unavailable_error'], true);
     }
 
     /**

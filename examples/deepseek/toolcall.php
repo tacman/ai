@@ -11,7 +11,6 @@
 
 use Symfony\AI\Agent\Agent;
 use Symfony\AI\Agent\Bridge\Clock\Clock;
-use Symfony\AI\Agent\Toolbox\AgentProcessor;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Platform\Bridge\DeepSeek\Factory;
 use Symfony\AI\Platform\Message\Message;
@@ -23,10 +22,9 @@ $platform = Factory::createPlatform(env('DEEPSEEK_API_KEY'), http_client());
 
 $clock = new Clock();
 $toolbox = new Toolbox([$clock]);
-$processor = new AgentProcessor($toolbox);
-$agent = new Agent($platform, 'deepseek-chat', [$processor], [$processor]);
+$agent = new Agent($platform, 'deepseek-chat', toolbox: $toolbox);
 
 $messages = new MessageBag(Message::ofUser('How many days until next Christmas?'));
 $result = $agent->call($messages);
 
-echo $result->getContent().\PHP_EOL;
+echo $result->asText().\PHP_EOL;

@@ -10,7 +10,6 @@
  */
 
 use Symfony\AI\Agent\Agent;
-use Symfony\AI\Agent\Toolbox\AgentProcessor;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Fixtures\TemperatureTool;
 use Symfony\AI\Platform\Bridge\Anthropic\Factory;
@@ -23,8 +22,7 @@ $platform = Factory::createPlatform(env('ANTHROPIC_API_KEY'), httpClient: http_c
 
 $temperature = new TemperatureTool();
 $toolbox = new Toolbox([$temperature], logger: logger());
-$processor = new AgentProcessor($toolbox);
-$agent = new Agent($platform, 'claude-sonnet-4-5-20250929', [$processor], [$processor]);
+$agent = new Agent($platform, 'claude-sonnet-4-5-20250929', toolbox: $toolbox);
 
 $messages = new MessageBag(
     Message::forSystem('Use the available tool to answer. Call it once per city, in a single turn.'),
@@ -32,7 +30,7 @@ $messages = new MessageBag(
 );
 $result = $agent->call($messages);
 
-echo $result->getContent().\PHP_EOL.\PHP_EOL;
+echo $result->asText().\PHP_EOL.\PHP_EOL;
 
 // Claude requests all three cities in a single turn, so the tool runs three times.
 echo 'Tool executed for: '.implode(', ', $temperature->calledFor).\PHP_EOL;

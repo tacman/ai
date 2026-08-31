@@ -11,7 +11,6 @@
 
 use Symfony\AI\Agent\Agent;
 use Symfony\AI\Agent\Bridge\Firecrawl\Firecrawl;
-use Symfony\AI\Agent\Toolbox\AgentProcessor;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Platform\Bridge\OpenAi\Factory;
 use Symfony\AI\Platform\Message\Message;
@@ -28,11 +27,10 @@ $firecrawl = new Firecrawl(
 );
 
 $toolbox = new Toolbox([$firecrawl], logger: logger());
-$toolProcessor = new AgentProcessor($toolbox);
 
-$agent = new Agent($platform, 'gpt-5-mini', inputProcessors: [$toolProcessor], outputProcessors: [$toolProcessor]);
+$agent = new Agent($platform, 'gpt-5-mini', toolbox: $toolbox);
 
 $messages = new MessageBag(Message::ofUser('Scrape the following URL: https://symfony.com/doc/current/setup.html then resume it in less than 200 words.'));
 $result = $agent->call($messages);
 
-echo $result->getContent().\PHP_EOL;
+echo $result->asText().\PHP_EOL;

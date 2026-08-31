@@ -10,7 +10,6 @@
  */
 
 use Symfony\AI\Agent\Agent;
-use Symfony\AI\Agent\Toolbox\AgentProcessor;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Platform\Bridge\Gemini\Factory;
 use Symfony\AI\Platform\Message\Content\CodeExecution;
@@ -24,8 +23,7 @@ require_once dirname(__DIR__).'/bootstrap.php';
 $platform = Factory::createPlatform(env('GEMINI_API_KEY'), http_client());
 
 $toolbox = new Toolbox([], logger: logger());
-$processor = new AgentProcessor($toolbox);
-$agent = new Agent($platform, 'gemini-3.1-pro-preview', [$processor], [$processor]);
+$agent = new Agent($platform, 'gemini-3.1-pro-preview', toolbox: $toolbox);
 
 $options = ['server_tools' => ['code_execution' => true]];
 
@@ -33,8 +31,8 @@ $messages = new MessageBag(
     Message::ofUser('Compute the 10th Fibonacci number using a short Python snippet.'),
 );
 
-$result = $agent->call($messages, $options);
-$messages->add($assistant = Message::ofAssistant($result));
+$execution = $agent->call($messages, $options);
+$messages->add($assistant = Message::ofAssistant($execution->getResult()));
 
 output()->writeln('<info>====== Turn 1 ======</info>');
 foreach ($assistant->getContent() as $part) {
@@ -51,5 +49,5 @@ echo \PHP_EOL;
 
 output()->writeln('<info>====== Turn 2 ======</info>');
 $messages->add(Message::ofUser('What number did your snippet print? Answer with the number only.'));
-$result = $agent->call($messages, $options);
-output()->writeln('<comment>Assistant:</comment> '.$result->getContent());
+$execution = $agent->call($messages, $options);
+output()->writeln('<comment>Assistant:</comment> '.$execution->asText());

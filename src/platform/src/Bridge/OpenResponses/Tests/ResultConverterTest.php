@@ -29,6 +29,7 @@ use Symfony\AI\Platform\FinishReason\FinishReasonCase;
 use Symfony\AI\Platform\Result\BinaryResult;
 use Symfony\AI\Platform\Result\CodeExecutionResult;
 use Symfony\AI\Platform\Result\ComputerCallResult;
+use Symfony\AI\Platform\Result\CustomToolCallResult;
 use Symfony\AI\Platform\Result\ExecutableCodeResult;
 use Symfony\AI\Platform\Result\FileSearchResult;
 use Symfony\AI\Platform\Result\InMemoryRawResult;
@@ -43,8 +44,11 @@ use Symfony\AI\Platform\Result\Stream\Delta\MetadataDelta;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
 use Symfony\AI\Platform\Result\Stream\Delta\ThinkingComplete;
 use Symfony\AI\Platform\Result\Stream\Delta\ThinkingDelta;
+use Symfony\AI\Platform\Result\Stream\Delta\ThinkingSignature;
 use Symfony\AI\Platform\Result\Stream\Delta\ThinkingStart;
 use Symfony\AI\Platform\Result\Stream\Delta\ToolCallComplete;
+use Symfony\AI\Platform\Result\Stream\Delta\ToolCallStart;
+use Symfony\AI\Platform\Result\Stream\Delta\ToolInputDelta;
 use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\TextResult;
 use Symfony\AI\Platform\Result\ThinkingResult;
@@ -77,6 +81,79 @@ final class ResultConverterTest extends TestCase
 
         $this->assertInstanceOf(TextResult::class, $result);
         $this->assertSame('Hello world', $result->getContent());
+    }
+
+    public function testConvertTextResultWithUrlCitations()
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createMock(ResponseInterface::class);
+        $httpResponse->method('toArray')->willReturn([
+            'output' => [
+                [
+                    'type' => 'message',
+                    'role' => 'assistant',
+                    'content' => [[
+                        'type' => 'output_text',
+                        'text' => 'Sentiment is bearish.',
+                        'annotations' => [
+                            [
+                                'type' => 'url_citation',
+                                'url' => 'https://x.com/i/status/1',
+                                'title' => 'https://x.com/i/status/1',
+                                'start_index' => 0,
+                                'end_index' => 0,
+                            ],
+                            [
+                                'type' => 'url_citation',
+                                'url' => 'https://x.com/i/status/2',
+                                'title' => 'https://x.com/i/status/2',
+                                'start_index' => 0,
+                                'end_index' => 0,
+                            ],
+                            [
+                                'type' => 'url_citation',
+                                'url' => 'https://x.com/i/status/1',
+                                'title' => 'https://x.com/i/status/1',
+                                'start_index' => 0,
+                                'end_index' => 0,
+                            ],
+                        ],
+                    ]],
+                ],
+            ],
+        ]);
+
+        $result = $converter->convert(new RawHttpResult($httpResponse));
+
+        $this->assertInstanceOf(TextResult::class, $result);
+        $this->assertSame('Sentiment is bearish.', $result->getContent());
+        $this->assertSame(
+            ['https://x.com/i/status/1', 'https://x.com/i/status/2'],
+            $result->getMetadata()->get('citations')
+        );
+    }
+
+    public function testConvertTextResultWithoutAnnotationsHasNoCitationsMetadata()
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createMock(ResponseInterface::class);
+        $httpResponse->method('toArray')->willReturn([
+            'output' => [
+                [
+                    'type' => 'message',
+                    'role' => 'assistant',
+                    'content' => [[
+                        'type' => 'output_text',
+                        'text' => 'Hello world',
+                    ]],
+                ],
+            ],
+        ]);
+
+        $result = $converter->convert(new RawHttpResult($httpResponse));
+
+        $this->assertInstanceOf(TextResult::class, $result);
+        $this->assertFalse($result->getMetadata()->has('citations'));
     }
 
     public function testConvertToolCallResult()
@@ -149,6 +226,150 @@ final class ResultConverterTest extends TestCase
         $this->assertSame('call_789', $toolCalls[0]->getId());
         $this->assertSame('test_function', $toolCalls[0]->getName());
         $this->assertSame(['arg1' => 'value1'], $toolCalls[0]->getArguments());
+    }
+
+    public function testConvertCustomToolCallResult()
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createMock(ResponseInterface::class);
+        $httpResponse->method('toArray')->willReturn([
+            'output' => [
+                [
+                    'type' => 'custom_tool_call',
+                    'id' => 'ctc_123',
+                    'call_id' => 'call_123',
+                    'name' => 'x_keyword_search',
+                    'input' => '{"query": "BETR stock"}',
+                    'status' => 'completed',
+                ],
+            ],
+        ]);
+
+        $result = $converter->convert(new RawHttpResult($httpResponse));
+
+        $this->assertInstanceOf(CustomToolCallResult::class, $result);
+        $this->assertSame('x_keyword_search', $result->getName());
+        $this->assertSame('{"query": "BETR stock"}', $result->getInput());
+        $this->assertSame('{"query": "BETR stock"}', $result->getContent());
+        $this->assertSame('ctc_123', $result->getId());
+        $this->assertSame('completed', $result->getStatus());
+    }
+
+    public function testConvertCustomToolCallResultWithMissingIdAndStatus()
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createMock(ResponseInterface::class);
+        $httpResponse->method('toArray')->willReturn([
+            'output' => [
+                [
+                    'type' => 'custom_tool_call',
+                    'name' => 'x_keyword_search',
+                    'input' => '{"query": "BETR stock"}',
+                ],
+            ],
+        ]);
+
+        $result = $converter->convert(new RawHttpResult($httpResponse));
+
+        $this->assertInstanceOf(CustomToolCallResult::class, $result);
+        $this->assertNull($result->getId());
+        $this->assertNull($result->getStatus());
+    }
+
+    public function testConvertCustomToolCallResultPreservesFreeformInputVerbatim()
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createMock(ResponseInterface::class);
+        $httpResponse->method('toArray')->willReturn([
+            'output' => [
+                [
+                    'type' => 'custom_tool_call',
+                    'id' => 'ctc_456',
+                    'name' => 'run_sql',
+                    'input' => 'SELECT * FROM users',
+                ],
+            ],
+        ]);
+
+        $result = $converter->convert(new RawHttpResult($httpResponse));
+
+        $this->assertInstanceOf(CustomToolCallResult::class, $result);
+        $this->assertSame('SELECT * FROM users', $result->getInput());
+    }
+
+    public function testConvertCustomToolCallAlongsideMessageDoesNotBecomeToolCallResult()
+    {
+        // Regression test: xAI's x_search reports its own sub-calls (e.g. "x_keyword_search")
+        // as custom_tool_call items next to the assistant's already-generated answer. They must
+        // NOT be surfaced as a ToolCallResult, since AgentProcessor would then try to execute
+        // "x_keyword_search" against the application's own Toolbox and fail -- the provider has
+        // already resolved the call by the time it is reported.
+        $converter = new ResultConverter();
+        $httpResponse = $this->createMock(ResponseInterface::class);
+        $httpResponse->method('toArray')->willReturn([
+            'output' => [
+                [
+                    'type' => 'custom_tool_call',
+                    'id' => 'ctc_123',
+                    'call_id' => 'xs_call_123',
+                    'name' => 'x_keyword_search',
+                    'input' => '{"query": "BETR stock"}',
+                    'status' => 'completed',
+                ],
+                [
+                    'type' => 'message',
+                    'role' => 'assistant',
+                    'content' => [[
+                        'type' => 'output_text',
+                        'text' => 'Sentiment is bearish.',
+                    ]],
+                ],
+            ],
+        ]);
+
+        $result = $converter->convert(new RawHttpResult($httpResponse));
+
+        $this->assertNotInstanceOf(ToolCallResult::class, $result);
+        $this->assertInstanceOf(MultiPartResult::class, $result);
+        $parts = $result->getContent();
+        $this->assertCount(2, $parts);
+        $this->assertInstanceOf(CustomToolCallResult::class, $parts[0]);
+        $this->assertSame('x_keyword_search', $parts[0]->getName());
+        $this->assertInstanceOf(TextResult::class, $parts[1]);
+        $this->assertSame('Sentiment is bearish.', $parts[1]->getContent());
+    }
+
+    public function testConvertFunctionCallAlongsideCustomToolCall()
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createMock(ResponseInterface::class);
+        $httpResponse->method('toArray')->willReturn([
+            'output' => [
+                [
+                    'type' => 'function_call',
+                    'id' => 'call_123',
+                    'name' => 'test_function',
+                    'arguments' => '{"arg1": "value1"}',
+                ],
+                [
+                    'type' => 'custom_tool_call',
+                    'id' => 'ctc_123',
+                    'name' => 'x_keyword_search',
+                    'input' => '{"query": "BETR stock"}',
+                ],
+            ],
+        ]);
+
+        $result = $converter->convert(new RawHttpResult($httpResponse));
+
+        $this->assertInstanceOf(MultiPartResult::class, $result);
+        $parts = $result->getContent();
+        $this->assertCount(2, $parts);
+        $this->assertInstanceOf(CustomToolCallResult::class, $parts[0]);
+        $this->assertInstanceOf(ToolCallResult::class, $parts[1]);
+        $toolCalls = $parts[1]->getContent();
+        $this->assertCount(1, $toolCalls);
+        $this->assertSame('test_function', $toolCalls[0]->getName());
     }
 
     public function testConvertMultipleMessagesIntoMultiPartResult()
@@ -258,6 +479,76 @@ final class ResultConverterTest extends TestCase
         $this->assertSame('Then I divide by 8.', $parts[1]->getContent());
         $this->assertInstanceOf(TextResult::class, $parts[2]);
         $this->assertSame('x = -3.75', $parts[2]->getContent());
+    }
+
+    public function testConvertReasoningAttachesSerializedItemAsSignature()
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createMock(ResponseInterface::class);
+        $reasoningItem = [
+            'type' => 'reasoning',
+            'id' => 'rs_1',
+            'summary' => [
+                ['type' => 'summary_text', 'text' => 'Thinking it through.'],
+            ],
+            'encrypted_content' => 'gAAAAA-encrypted',
+        ];
+        $httpResponse->method('toArray')->willReturn([
+            'output' => [
+                $reasoningItem,
+                [
+                    'type' => 'message',
+                    'id' => 'msg_1',
+                    'role' => 'assistant',
+                    'content' => [[
+                        'type' => 'output_text',
+                        'text' => 'final',
+                    ]],
+                ],
+            ],
+        ]);
+
+        $result = $converter->convert(new RawHttpResult($httpResponse));
+
+        $this->assertInstanceOf(MultiPartResult::class, $result);
+        $parts = $result->getContent();
+        $this->assertInstanceOf(ThinkingResult::class, $parts[0]);
+        $this->assertSame('Thinking it through.', $parts[0]->getContent());
+        $this->assertSame($reasoningItem, json_decode($parts[0]->getSignature(), true));
+    }
+
+    public function testConvertReasoningWithEncryptedContentButNoSummaryKeepsSignature()
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createMock(ResponseInterface::class);
+        $reasoningItem = [
+            'type' => 'reasoning',
+            'id' => 'rs_1',
+            'summary' => [],
+            'encrypted_content' => 'gAAAAA-encrypted',
+        ];
+        $httpResponse->method('toArray')->willReturn([
+            'output' => [
+                $reasoningItem,
+                [
+                    'type' => 'message',
+                    'id' => 'msg_1',
+                    'role' => 'assistant',
+                    'content' => [[
+                        'type' => 'output_text',
+                        'text' => 'final',
+                    ]],
+                ],
+            ],
+        ]);
+
+        $result = $converter->convert(new RawHttpResult($httpResponse));
+
+        $this->assertInstanceOf(MultiPartResult::class, $result);
+        $parts = $result->getContent();
+        $this->assertInstanceOf(ThinkingResult::class, $parts[0]);
+        $this->assertNull($parts[0]->getContent());
+        $this->assertSame($reasoningItem, json_decode($parts[0]->getSignature(), true));
     }
 
     public function testConvertReasoningWithoutSummaryIsDropped()
@@ -691,6 +982,7 @@ final class ResultConverterTest extends TestCase
                     'type' => 'reasoning',
                     'id' => 'rs_1',
                     'summary' => [],
+                    'encrypted_content' => 'gAAAAA-encrypted',
                 ],
             ],
         ]);
@@ -711,6 +1003,7 @@ final class ResultConverterTest extends TestCase
                     'type' => 'reasoning',
                     'id' => 'rs_1',
                     'summary' => [],
+                    'encrypted_content' => 'gAAAAA-encrypted',
                 ],
             ],
         ]);
@@ -1094,6 +1387,254 @@ final class ResultConverterTest extends TestCase
         $this->assertSame(['city' => 'Berlin'], $toolCalls[0]->getArguments());
     }
 
+    public function testStreamAnnouncesToolCallsAndStreamsTheirArguments()
+    {
+        $converter = new ResultConverter();
+
+        $httpResponse = $this->createStub(ResponseInterface::class);
+        $httpResponse->method('getStatusCode')->willReturn(200);
+
+        $events = [
+            [
+                'type' => 'response.output_item.added',
+                'item' => [
+                    'type' => 'function_call',
+                    'id' => 'fc_1',
+                    'call_id' => 'call_1',
+                    'name' => 'get_weather',
+                    'arguments' => '',
+                ],
+            ],
+            ['type' => 'response.function_call_arguments.delta', 'item_id' => 'fc_1', 'delta' => '{"city":'],
+            ['type' => 'response.function_call_arguments.delta', 'item_id' => 'fc_1', 'delta' => '"Berlin"}'],
+            [
+                'type' => 'response.output_item.done',
+                'item' => [
+                    'type' => 'function_call',
+                    'id' => 'fc_1',
+                    'call_id' => 'call_1',
+                    'name' => 'get_weather',
+                    'arguments' => '{"city": "Berlin"}',
+                ],
+            ],
+            ['type' => 'response.completed', 'response' => ['output' => []]],
+        ];
+
+        $chunks = iterator_to_array($converter->convert(new InMemoryRawResult([], $events, $httpResponse), ['stream' => true])->getContent());
+
+        $this->assertCount(5, $chunks);
+
+        $this->assertInstanceOf(ToolCallStart::class, $chunks[0]);
+        $this->assertSame('call_1', $chunks[0]->getId());
+        $this->assertSame('get_weather', $chunks[0]->getName());
+
+        $this->assertInstanceOf(ToolInputDelta::class, $chunks[1]);
+        $this->assertSame('call_1', $chunks[1]->getId());
+        $this->assertSame('get_weather', $chunks[1]->getName());
+        $this->assertSame('{"city":', $chunks[1]->getPartialJson());
+
+        $this->assertInstanceOf(ToolInputDelta::class, $chunks[2]);
+        $this->assertSame('"Berlin"}', $chunks[2]->getPartialJson());
+
+        $this->assertInstanceOf(ToolCallComplete::class, $chunks[3]);
+        $this->assertSame('call_1', $chunks[3]->getToolCalls()[0]->getId());
+        $this->assertInstanceOf(MetadataDelta::class, $chunks[4]);
+    }
+
+    public function testStreamAnnouncesToolCallsWithoutCallIdAndStreamsTheirArguments()
+    {
+        $converter = new ResultConverter();
+
+        $httpResponse = $this->createStub(ResponseInterface::class);
+        $httpResponse->method('getStatusCode')->willReturn(200);
+
+        $events = [
+            [
+                'type' => 'response.output_item.added',
+                'item' => [
+                    'type' => 'function_call',
+                    'id' => 'fc_1',
+                    'name' => 'get_weather',
+                    'arguments' => '',
+                ],
+            ],
+            ['type' => 'response.function_call_arguments.delta', 'item_id' => 'fc_1', 'delta' => '{"city":'],
+            ['type' => 'response.function_call_arguments.delta', 'item_id' => 'fc_1', 'delta' => '"Berlin"}'],
+            [
+                'type' => 'response.output_item.done',
+                'item' => [
+                    'type' => 'function_call',
+                    'id' => 'fc_1',
+                    'name' => 'get_weather',
+                    'arguments' => '{"city": "Berlin"}',
+                ],
+            ],
+            ['type' => 'response.completed', 'response' => ['output' => []]],
+        ];
+
+        $chunks = iterator_to_array($converter->convert(new InMemoryRawResult([], $events, $httpResponse), ['stream' => true])->getContent());
+
+        $this->assertCount(5, $chunks);
+
+        // Without a "call_id" the output item id addresses the call, so it is used all the way through
+        $this->assertInstanceOf(ToolCallStart::class, $chunks[0]);
+        $this->assertSame('fc_1', $chunks[0]->getId());
+        $this->assertSame('get_weather', $chunks[0]->getName());
+
+        $this->assertInstanceOf(ToolInputDelta::class, $chunks[1]);
+        $this->assertSame('fc_1', $chunks[1]->getId());
+        $this->assertSame('{"city":', $chunks[1]->getPartialJson());
+
+        $this->assertInstanceOf(ToolInputDelta::class, $chunks[2]);
+        $this->assertSame('"Berlin"}', $chunks[2]->getPartialJson());
+
+        $this->assertInstanceOf(ToolCallComplete::class, $chunks[3]);
+        $this->assertSame('fc_1', $chunks[3]->getToolCalls()[0]->getId());
+        $this->assertInstanceOf(MetadataDelta::class, $chunks[4]);
+    }
+
+    public function testStreamAnnouncesCallIdOnlyToolCallsWithoutStreamingTheirArguments()
+    {
+        $converter = new ResultConverter();
+
+        $httpResponse = $this->createStub(ResponseInterface::class);
+        $httpResponse->method('getStatusCode')->willReturn(200);
+
+        // Providers that only send "call_id" leave the output item without an id, so the argument
+        // deltas keep addressing an item id that was never announced and cannot be mapped back
+        $events = [
+            [
+                'type' => 'response.output_item.added',
+                'item' => [
+                    'type' => 'function_call',
+                    'id' => null,
+                    'call_id' => 'call_789',
+                    'name' => 'get_weather',
+                    'arguments' => '',
+                ],
+            ],
+            ['type' => 'response.function_call_arguments.delta', 'item_id' => 'fc_1', 'delta' => '{"city":'],
+            ['type' => 'response.function_call_arguments.delta', 'item_id' => 'fc_1', 'delta' => '"Berlin"}'],
+            [
+                'type' => 'response.output_item.done',
+                'item' => [
+                    'type' => 'function_call',
+                    'id' => null,
+                    'call_id' => 'call_789',
+                    'name' => 'get_weather',
+                    'arguments' => '{"city": "Berlin"}',
+                ],
+            ],
+            ['type' => 'response.completed', 'response' => ['output' => []]],
+        ];
+
+        $chunks = iterator_to_array($converter->convert(new InMemoryRawResult([], $events, $httpResponse), ['stream' => true])->getContent());
+
+        // The call is still announced and completed under its call id, only the arguments stay silent
+        $this->assertCount(3, $chunks);
+
+        $this->assertInstanceOf(ToolCallStart::class, $chunks[0]);
+        $this->assertSame('call_789', $chunks[0]->getId());
+        $this->assertSame('get_weather', $chunks[0]->getName());
+
+        $this->assertInstanceOf(ToolCallComplete::class, $chunks[1]);
+        $this->assertSame('call_789', $chunks[1]->getToolCalls()[0]->getId());
+        $this->assertSame(['city' => 'Berlin'], $chunks[1]->getToolCalls()[0]->getArguments());
+
+        $this->assertInstanceOf(MetadataDelta::class, $chunks[2]);
+        $this->assertTrue($chunks[2]->getValue()->is(FinishReasonCase::TOOL_CALL));
+    }
+
+    public function testStreamKeepsReasoningItemsAndToolCallsInOrder()
+    {
+        $converter = new ResultConverter();
+
+        $httpResponse = $this->createStub(ResponseInterface::class);
+        $httpResponse->method('getStatusCode')->willReturn(200);
+
+        $firstReasoning = ['type' => 'reasoning', 'id' => 'rs_1', 'summary' => [], 'encrypted_content' => 'enc_1'];
+        $secondReasoning = ['type' => 'reasoning', 'id' => 'rs_2', 'summary' => [], 'encrypted_content' => 'enc_2'];
+
+        $events = [
+            ['type' => 'response.output_item.done', 'item' => $firstReasoning],
+            [
+                'type' => 'response.output_item.added',
+                'item' => ['type' => 'function_call', 'id' => 'fc_1', 'call_id' => 'call_1', 'name' => 'get_weather', 'arguments' => ''],
+            ],
+            [
+                'type' => 'response.output_item.done',
+                'item' => ['type' => 'function_call', 'id' => 'fc_1', 'call_id' => 'call_1', 'name' => 'get_weather', 'arguments' => '{}'],
+            ],
+            ['type' => 'response.output_item.done', 'item' => $secondReasoning],
+            [
+                'type' => 'response.output_item.added',
+                'item' => ['type' => 'function_call', 'id' => 'fc_2', 'call_id' => 'call_2', 'name' => 'get_time', 'arguments' => ''],
+            ],
+            [
+                'type' => 'response.output_item.done',
+                'item' => ['type' => 'function_call', 'id' => 'fc_2', 'call_id' => 'call_2', 'name' => 'get_time', 'arguments' => '{}'],
+            ],
+            ['type' => 'response.completed', 'response' => ['output' => []]],
+        ];
+
+        $chunks = iterator_to_array($converter->convert(new InMemoryRawResult([], $events, $httpResponse), ['stream' => true])->getContent());
+
+        // The reasoning item belonging to a call is replayable in front of it, which the
+        // Responses API requires when the reasoning is sent back with "store" => false
+        $this->assertInstanceOf(ThinkingSignature::class, $chunks[0]);
+        $this->assertSame(json_encode($firstReasoning), $chunks[0]->getSignature());
+        $this->assertInstanceOf(ToolCallStart::class, $chunks[1]);
+        $this->assertSame('call_1', $chunks[1]->getId());
+        $this->assertInstanceOf(ThinkingSignature::class, $chunks[2]);
+        $this->assertSame(json_encode($secondReasoning), $chunks[2]->getSignature());
+        $this->assertInstanceOf(ToolCallStart::class, $chunks[3]);
+        $this->assertSame('call_2', $chunks[3]->getId());
+
+        $this->assertInstanceOf(ToolCallComplete::class, $chunks[4]);
+        $toolCalls = $chunks[4]->getToolCalls();
+        $this->assertCount(2, $toolCalls);
+        $this->assertSame('call_1', $toolCalls[0]->getId());
+        $this->assertSame('call_2', $toolCalls[1]->getId());
+    }
+
+    public function testStreamIgnoresCustomToolCallOutputItemDone()
+    {
+        // Like the other built-in server-side tool calls (web_search_call, mcp_call, ...),
+        // custom_tool_call results are only available on non-streamed responses, so it must not
+        // be surfaced as a ToolCallComplete during streaming.
+        $converter = new ResultConverter();
+
+        $httpResponse = $this->createStub(ResponseInterface::class);
+        $httpResponse->method('getStatusCode')->willReturn(200);
+
+        $events = [
+            [
+                'type' => 'response.output_item.done',
+                'item' => [
+                    'type' => 'custom_tool_call',
+                    'id' => 'ctc_123',
+                    'name' => 'x_keyword_search',
+                    'input' => '{"query": "BETR stock"}',
+                ],
+            ],
+            [
+                'type' => 'response.completed',
+                'response' => [
+                    'output' => [],
+                ],
+            ],
+        ];
+
+        $raw = new InMemoryRawResult([], $events, $httpResponse);
+        $streamResult = $converter->convert($raw, ['stream' => true]);
+
+        $chunks = iterator_to_array($streamResult->getContent());
+
+        $this->assertCount(1, $chunks);
+        $this->assertInstanceOf(MetadataDelta::class, $chunks[0]);
+        $this->assertTrue($chunks[0]->getValue()->is(FinishReasonCase::STOP));
+    }
+
     public function testStreamThrowsClearExceptionForMalformedToolCallArguments()
     {
         $converter = new ResultConverter();
@@ -1310,6 +1851,42 @@ final class ResultConverterTest extends TestCase
         iterator_to_array($streamResult->getContent());
     }
 
+    /**
+     * @param array{code?: string, type?: string, message: string} $error
+     */
+    #[DataProvider('provideOverloadedResponses')]
+    public function testStreamThrowsServerExceptionOnOverloadedResponse(array $error)
+    {
+        $converter = new ResultConverter();
+
+        $httpResponse = $this->createStub(ResponseInterface::class);
+        $httpResponse->method('getStatusCode')->willReturn(200);
+
+        $streamResult = $converter->convert(new InMemoryRawResult([], [[
+            'type' => 'response.failed',
+            'response' => ['error' => $error],
+        ]], $httpResponse), ['stream' => true]);
+
+        $this->expectException(ServerException::class);
+
+        iterator_to_array($streamResult->getContent());
+    }
+
+    /**
+     * @return iterable<string, array{array{code?: string, type?: string, message: string}}>
+     */
+    public static function provideOverloadedResponses(): iterable
+    {
+        yield 'overloaded code' => [[
+            'code' => 'server_is_overloaded',
+            'message' => 'Our servers are currently overloaded. Please try again later.',
+        ]];
+        yield 'service unavailable type' => [[
+            'type' => 'service_unavailable_error',
+            'message' => 'Service unavailable.',
+        ]];
+    }
+
     public function testStreamThrowsExceptionOnErrorEvent()
     {
         $converter = new ResultConverter();
@@ -1391,6 +1968,52 @@ final class ResultConverterTest extends TestCase
         $this->assertSame('Let me think about this...', $chunks[3]->getThinking());
         $this->assertInstanceOf(TextDelta::class, $chunks[4]);
         $this->assertSame('The answer is 42.', $chunks[4]->getText());
+    }
+
+    public function testStreamEmitsThinkingSignatureForReasoningItems()
+    {
+        $converter = new ResultConverter();
+
+        $httpResponse = $this->createStub(ResponseInterface::class);
+        $httpResponse->method('getStatusCode')->willReturn(200);
+
+        $reasoningItem = [
+            'type' => 'reasoning',
+            'id' => 'rs_1',
+            'summary' => [
+                ['type' => 'summary_text', 'text' => 'Reasoning about it.'],
+            ],
+            'encrypted_content' => 'gAAAAA-encrypted',
+        ];
+
+        $events = [
+            [
+                'type' => 'response.output_item.done',
+                'item' => $reasoningItem,
+            ],
+            [
+                'type' => 'response.output_text.delta',
+                'delta' => 'The answer is 42.',
+            ],
+            [
+                'type' => 'response.completed',
+                'response' => [
+                    'output' => [],
+                ],
+            ],
+        ];
+
+        $raw = new InMemoryRawResult([], $events, $httpResponse);
+
+        $streamResult = $converter->convert($raw, ['stream' => true]);
+
+        $this->assertInstanceOf(StreamResult::class, $streamResult);
+
+        $chunks = iterator_to_array($streamResult->getContent());
+
+        $this->assertInstanceOf(ThinkingSignature::class, $chunks[0]);
+        $this->assertSame($reasoningItem, json_decode($chunks[0]->getSignature(), true));
+        $this->assertInstanceOf(TextDelta::class, $chunks[1]);
     }
 
     public function testThrowsServerExceptionOnServerErrorStatusBeforeStreaming()

@@ -609,6 +609,23 @@ The following delta types are available:
 * :class:`Symfony\\AI\\Platform\\Result\\Stream\\Delta\\ChoiceDelta` -- a choice delta (e.g. multiple completions)
 * :class:`Symfony\\AI\\Platform\\Result\\Stream\\Delta\\BinaryDelta` -- a chunk of binary data
 
+Tool calls follow a fixed shape across bridges: every call is announced with a
+``ToolCallStart`` at the position it appears in the response, its arguments follow as
+``ToolInputDelta`` chunks if the provider streams them, and one final ``ToolCallComplete``
+carries all calls of the response ready for execution. The position of a ``ToolCallStart``
+relative to the surrounding text and thinking deltas is what the provider generated, which
+matters when the assistant message is sent back on a later turn.
+
+.. note::
+
+    A provider that does not identify its tool calls before they are complete only emits
+    ``ToolCallComplete``. Consumers should therefore treat ``ToolCallStart`` and
+    ``ToolInputDelta`` as optional, and ``ToolCallComplete`` as the authoritative one.
+
+    Multi-candidate responses are the exception to the single terminal ``ToolCallComplete``: the
+    Gemini and VertexAI bridges wrap each chunk's candidates in a ``ChoiceDelta`` that carries one
+    ``ToolCallComplete`` per function call, without ``ToolCallStart``.
+
 Finish Reason
 ~~~~~~~~~~~~~
 
@@ -667,6 +684,57 @@ from the visible deltas::
     so the same ``max_tokens`` case that surfaces as ``LENGTH`` on a buffered result raises an exception
     when streamed. Wrap the consumption loop in a ``try``/``catch`` when you need to handle truncation
     of a streamed response.
+
+Custom Tool Calls (Provider Extensions)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Some providers report sub-calls of their own built-in tools as a ``custom_tool_call`` output
+item -- not part of the official OpenAI Responses specification, but an extension some
+providers use for tools they resolve entirely server-side (e.g. xAI's ``x_search`` reporting
+the searches it ran as ``x_keyword_search``/``x_semantic_search`` calls). Since the provider
+has already executed the call by the time it is reported, the OpenResponses bridge converts it
+into a :class:`Symfony\\AI\\Platform\\Result\\CustomToolCallResult` rather than a ``ToolCall`` --
+the application is not expected to answer it::
+
+    use Symfony\AI\Platform\Result\CustomToolCallResult;
+    use Symfony\AI\Platform\Result\MultiPartResult;
+
+    $result = $platform->invoke($model, $messages);
+
+    if ($result instanceof MultiPartResult) {
+        foreach ($result->getContent() as $part) {
+            if ($part instanceof CustomToolCallResult) {
+                // $part->getName(), $part->getInput(), $part->getStatus()
+            }
+        }
+    }
+
+.. note::
+
+    Like the other built-in server-side tool results, ``custom_tool_call`` items are only
+    available on non-streamed responses.
+
+Citations
+~~~~~~~~~
+
+Bridges whose provider grounds an answer in web sources expose the URLs as ``citations``
+result metadata, a deduplicated list of strings::
+
+    $result = $platform->invoke($model, $messages);
+
+    foreach ($result->getMetadata()->get('citations') ?? [] as $url) {
+        // ...
+    }
+
+.. note::
+
+    The metadata is only set when the provider reports citations for the response, so
+    guard against ``null``.
+
+The Perplexity bridge always reports its own ``citations`` response field this way. The
+OpenResponses bridge reports it too, extracted from ``url_citation`` annotations on the
+assistant message -- for example when a model uses a citation-grounded built-in tool such
+as xAI's ``x_search``.
 
 Streaming in a Symfony Controller
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -835,6 +903,34 @@ previous invocation back into the message bag is therefore a one-liner::
 so a result that contains a :class:`Symfony\\AI\\Platform\\Result\\ThinkingResult`
 followed by a :class:`Symfony\\AI\\Platform\\Result\\TextResult` (and any tool
 calls) is replayed in the same order on the next turn.
+
+Replaying a Streamed Turn
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A streamed response carries the assistant turn as deltas.
+:method:`Symfony\\AI\\Platform\\Message\\Message::ofAssistant` accepts a streamed result
+just like a buffered one and returns the turn the provider produced - text, thinking
+blocks with their signatures, and tool calls, in order::
+
+    $result = $platform->invoke($model, $messages, ['stream' => true])->getResult();
+    \assert($result instanceof StreamResult);
+
+    foreach ($result->getContent() as $delta) {
+        echo $delta;
+    }
+
+    $messages->add(Message::ofAssistant($result));
+
+The turn is collected while the stream is read;
+:method:`Symfony\\AI\\Platform\\Result\\StreamResult::getAssistantMessage` returns it
+directly, draining a stream that was never iterated.
+:class:`Symfony\\AI\\Platform\\Result\\Stream\\AssistantMessageStreamListener` performs
+the reassembly and can be used on its own.
+
+.. caution::
+
+    Read the turn *after* the deltas, as above. A stream is read once, so asking for the
+    turn first drains it and the deltas never reach the loop that follows.
 
 Checking for Thinking Support
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1158,7 +1254,7 @@ top this example uses the feature through the agent to leverage tool calling::
         ],
     ]]);
 
-    dump($result->getContent()); // returns an array
+    dump($result->asObject()); // returns an array
 
 Populating Existing Object Instances
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1498,6 +1594,29 @@ This platform can also be configured when using the bundle::
 Testing Tools
 -------------
 
+The component ships more than one test double, and which one fits depends on *how much of the
+platform the test should keep running*. They cut the pipeline at different depths, from replacing
+everything down to replacing nothing but the network:
+
+* :class:`Symfony\\AI\\Platform\\Test\\InMemoryPlatform` replaces the whole platform. Routing, model
+  catalog, contract, ``ModelClient`` and ``ResultConverter`` are all skipped, and the answer is a
+  string or closure you write. Use it to test *your* code against a given answer.
+* :class:`Symfony\\AI\\Platform\\Test\\Recording\\RecordingProvider` replaces one provider, keeping the
+  real ``Platform``, routing and model catalog. The answer is a real result captured once. Use it when
+  a test needs a realistic answer but does not care how the bridge produced it.
+* :class:`Symfony\\AI\\Platform\\Test\\MockPlatformFactory` keeps the real ``Platform``, ``Provider``,
+  routing and contract, and fakes only the ``ModelClient`` and ``ResultConverter``. Use it when the
+  test is about the platform itself: model routing and resolution, non-text result types, or
+  asserting on the payload the platform built.
+* :class:`Symfony\\AI\\Platform\\Test\\Replay\\CassetteHttpClient` replaces nothing but the network.
+  Contract, ``ModelClient`` and ``ResultConverter`` all run for real, against bytes recorded from the
+  provider once. Use it when the test is about a bridge's internals.
+
+The lower a tool cuts, the more of the library a test actually covers, and the more setup it needs.
+A second axis runs across that: ``InMemoryPlatform`` and ``MockPlatformFactory`` return an answer you
+wrote by hand, while the two recorders return what a provider really sent, which is what makes them
+drift-checkable.
+
 For unit or integration testing, you can use the :class:`Symfony\\AI\\Platform\\Test\\InMemoryPlatform`,
 which implements :class:`Symfony\\AI\\Platform\\PlatformInterface` without calling external APIs.
 
@@ -1654,6 +1773,156 @@ explicit models instead::
     ]));
     // $provider->supports('mock-model') === true
     // $provider->supports('gpt-4o') === false
+
+Recording Real Provider Results
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When a test only needs a realistic, deterministic answer from a provider, wrap a real provider in
+:class:`Symfony\\AI\\Platform\\Test\\Recording\\RecordingProvider`. The first run, when the cassette
+file does not exist yet, calls the real provider and captures its result into the cassette; commit
+the cassette and later runs replay it offline, so the real provider is never called and needs no API
+key. Delete the cassette to re-record::
+
+    use Symfony\AI\Platform\Bridge\Anthropic\Factory;
+    use Symfony\AI\Platform\Test\Recording\Cassette;
+    use Symfony\AI\Platform\Test\Recording\RecordingProvider;
+
+    $provider = new RecordingProvider(
+        Factory::createProvider($_SERVER['ANTHROPIC_API_KEY'] ?? 'no-key-needed-on-replay'),
+        new Cassette(__DIR__.'/fixtures/weather.json'),
+    );
+
+    $result = $provider->invoke('claude-sonnet-4-5', $messages);
+
+By default the mode follows the cassette file: record when it is missing, replay when it exists. Pass
+the third constructor argument to force a mode - for example ``record: false`` in CI to fail loudly
+instead of issuing a real request when a cassette is missing::
+
+    // force replay (never call the real provider)
+    $provider = new RecordingProvider($realProvider, $cassette, record: false);
+
+The recorded interaction is matched by a signature derived from the model, input and options, so a
+replayed call must use the same arguments. An input that legitimately differs between runs, such as
+a timestamp or retrieved context, would otherwise miss its own recording; pass a ``signature``
+closure to normalize those parts before hashing::
+
+    $provider = new RecordingProvider($realProvider, $cassette, signature: fn ($model, $input, $options) => hash(
+        'xxh128',
+        preg_replace('/\d{4}-\d{2}-\d{2}/', '<date>', json_encode([$model, $input, $options])),
+    ));
+
+Supported result types are text, structured output (``ObjectResult``), embeddings (``VectorResult``),
+tool calls (``ToolCallResult``) and text streams.
+
+Result metadata is recorded too, so a replayed result can be asserted on for what the provider
+reported alongside the answer - most usefully token usage::
+
+    $result = $provider->invoke('claude-sonnet-4-5', $messages);
+
+    // read the result first: a DeferredResult copies the metadata up when it resolves,
+    // so getMetadata() is empty until asText() (or another as*() call) has run
+    $result->asText();
+
+    $result->getMetadata()->get('token_usage')->getTotalTokens();
+    $result->getMetadata()->get('finish_reason')->getCase();
+
+Metadata is preserved for the values a provider reports at this boundary: scalars, ``null``,
+:class:`Symfony\\AI\\Platform\\FinishReason\\FinishReason` and token usage
+(:class:`Symfony\\AI\\Platform\\TokenUsage\\TokenUsage` and
+:class:`Symfony\\AI\\Platform\\TokenUsage\\TokenUsageAggregation`), plus arrays nesting any of
+those to any depth. Values keep their type across a round trip, floats included. Anything else
+throws while recording rather than being dropped silently, so a cassette never claims to hold
+something it lost.
+
+A cassette stores the model name, the signature and the result. The input itself is never written,
+only its hash, but a recorded answer can still repeat back what the prompt contained, so treat a
+cassette like any other committed fixture.
+
+.. note::
+
+    On replay the recorded result is returned verbatim, so the bridge ``ResultConverter`` runs only
+    at record time. To exercise bridge internals offline, record at the HTTP boundary with
+    :class:`Symfony\\AI\\Platform\\Test\\Replay\\CassetteHttpClient` instead, described next.
+
+Recording Real Responses
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+To exercise a bridge's *internals* (its Contract normalizers, ``ModelClient`` payload building and
+``ResultConverter``) against realistic data without a network, record a real HTTP response once and
+replay it offline. :class:`Symfony\\AI\\Platform\\Test\\Replay\\CassetteHttpClient` is an
+``HttpClientInterface`` you pass to any real bridge ``Factory``; because replay serves a real
+``MockResponse``, the **real** converter runs on replay (unlike the mocks above, which bypass it).
+
+By default the mode follows the cassette file: record when it is missing, replay when it exists
+(override with an explicit ``record:`` argument). Record once with a real API key, commit the
+generated cassette, and replay it in CI::
+
+    use Symfony\AI\Platform\Bridge\Mistral\Factory;
+    use Symfony\AI\Platform\Message\Message;
+    use Symfony\AI\Platform\Message\MessageBag;
+    use Symfony\AI\Platform\Test\Replay\CassetteHttpClient;
+    use Symfony\AI\Platform\Test\Replay\HttpCassette;
+    use Symfony\Component\HttpClient\HttpClient;
+
+    $cassette = new HttpCassette(__DIR__.'/fixtures/mistral_chat.json');
+
+    // cassette missing (+ real key) -> hits the live API and writes the cassette (secrets redacted)
+    // cassette exists -> serves the recorded response; the real Mistral ResultConverter runs
+    $http = new CassetteHttpClient($cassette, HttpClient::create());
+
+    $platform = Factory::createPlatform($apiKey, $http);
+    $result = $platform->invoke('mistral-large-latest', new MessageBag(Message::ofUser('Hello')));
+
+    echo $result->asText(); // produced by the real converter from the recorded bytes
+
+Recorded interactions replay first-in-first-out (like ``MockHttpClient`` with an array of responses).
+A streamed response is stored with its raw Server-Sent Event body, so the bridge's stream parser frames
+it on replay exactly as it would on the wire, while headers describing the live transfer
+(``content-length``, ``content-encoding``, ...) are dropped because they would contradict the replayed
+body. Credentials (``Authorization``, ``x-api-key``, ``x-goog-api-key``, the ``auth_bearer`` shorthand,
+cookies and provider account identifiers) are replaced with ``[redacted]`` in both request and response
+headers before the cassette is written, so a cassette is safe to commit. Per-request trace headers
+(``date``, ``cf-ray``, correlation and request ids, proxy latencies) are dropped on write, so that
+re-recording a cassette produces a diff of what the provider actually changed instead of noise;
+rate limiting headers are kept, because the converters read them. Binary response bodies (generated
+images, audio, ...) are not stored byte-for-byte: the cassette keeps a metadata stub (status, headers,
+byte size) and replay serves a small placeholder body, so the real converter still runs without
+committing opaque bytes.
+
+For a bridge test suite with several recorded scenarios, extend
+:class:`Symfony\\AI\\Platform\\Test\\Replay\\AbstractBridgeReplayTestCase`: implement
+``createPlatform()`` to build the bridge's platform around the injected replay client and
+``cassetteDirectory()`` to point at the committed ``<scenario>.json`` cassettes, then call
+``$this->platformForCassette('scenario')`` in each test. A scenario without a cassette is skipped
+instead of failing, so tests can be written before the recording exists; cassettes can also be
+hand-seeded to pin a specific response shape::
+
+    use Symfony\AI\Platform\Bridge\Mistral\Factory;
+    use Symfony\AI\Platform\PlatformInterface;
+    use Symfony\AI\Platform\Test\Replay\AbstractBridgeReplayTestCase;
+    use Symfony\Contracts\HttpClient\HttpClientInterface;
+
+    final class ReplayTest extends AbstractBridgeReplayTestCase
+    {
+        public function testText()
+        {
+            $platform = $this->platformForCassette('text');
+
+            $result = $platform->invoke('mistral-large-latest', new MessageBag(Message::ofUser('Hello')));
+
+            $this->assertSame('Hello! How can I help you today?', $result->asText());
+        }
+
+        protected function createPlatform(HttpClientInterface $httpClient): PlatformInterface
+        {
+            return Factory::createPlatform('test-key', $httpClient);
+        }
+
+        protected function cassetteDirectory(): string
+        {
+            return __DIR__.'/Fixtures/cassettes';
+        }
+    }
 
 Code Examples
 ~~~~~~~~~~~~~

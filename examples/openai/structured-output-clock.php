@@ -11,7 +11,6 @@
 
 use Symfony\AI\Agent\Agent;
 use Symfony\AI\Agent\Bridge\Clock\Clock;
-use Symfony\AI\Agent\Toolbox\AgentProcessor;
 use Symfony\AI\Agent\Toolbox\Toolbox;
 use Symfony\AI\Platform\Bridge\OpenAi\Factory;
 use Symfony\AI\Platform\Message\Message;
@@ -29,8 +28,7 @@ $platform = Factory::createPlatform(env('OPENAI_API_KEY'), http_client(), eventD
 
 $clock = new Clock(new SymfonyClock());
 $toolbox = new Toolbox([$clock], logger: logger());
-$toolProcessor = new AgentProcessor($toolbox);
-$agent = new Agent($platform, 'gpt-5-mini', [$toolProcessor], [$toolProcessor]);
+$agent = new Agent($platform, 'gpt-5-mini', toolbox: $toolbox);
 
 $messages = new MessageBag(Message::ofUser('What date and time is it?'));
 $result = $agent->call($messages, ['response_format' => [
@@ -50,4 +48,4 @@ $result = $agent->call($messages, ['response_format' => [
     ],
 ]]);
 
-dump($result->getContent());
+dump($result->asObject());
