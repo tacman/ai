@@ -30,6 +30,20 @@ ai:
                   method: 'now'
             memory:
                 service: 'App\Blog\SymfonyVersionsMemory'
+        documentation:
+            platform: 'ai.platform.openai'
+            model: 'gpt-4.1'
+            prompt: |
+                You answer questions using the indexed documentation repository. Always call the
+                documentation_search tool before answering. Treat retrieved documentation as the
+                authority, distinguish documented facts from inference, and say when the indexed
+                material does not answer the question. Cite source paths and headings from the
+                retrieved metadata. Do not answer from general model memory alone.
+            tools:
+                - service: 'app.documentation_search'
+                  name: 'documentation_search'
+                  description: 'Search the indexed documentation repository for relevant sections.'
+                  method: '__invoke'
         movies:
             platform: 'ai.platform.openai'
             model: 'gpt-4.1'
@@ -129,6 +143,10 @@ ai:
                 dbal_connection: 'doctrine.dbal.default_connection'
                 table_name: 'symfony_blog'
                 distance: 'cosine'
+            documentation:
+                dbal_connection: 'doctrine.dbal.default_connection'
+                table_name: 'documentation'
+                distance: 'cosine'
     vectorizer:
         openai:
             platform: 'ai.platform.openai'
@@ -144,9 +162,20 @@ ai:
                 - 'Symfony\AI\Store\Document\Transformer\TextTrimTransformer'
             vectorizer: 'ai.vectorizer.openai'
             store: 'ai.store.postgres.symfony_blog'
+        documentation:
+            loader: 'app.documentation_loader'
+            source: '%env(resolve:DOCUMENTATION_PATH)%'
+            transformers:
+                - 'App\Documentation\MarkdownChunkTransformer'
+                - 'Symfony\AI\Store\Document\Transformer\TextTrimTransformer'
+            vectorizer: 'ai.vectorizer.openai'
+            store: 'ai.store.postgres.documentation'
     retriever:
         blog:
             store: 'ai.store.postgres.symfony_blog'
+            vectorizer: 'ai.vectorizer.openai'
+        documentation:
+            store: 'ai.store.postgres.documentation'
             vectorizer: 'ai.vectorizer.openai'
 
 services:
@@ -158,8 +187,20 @@ services:
         $retriever: '@ai.retriever.blog'
 
     Symfony\AI\Store\Document\Loader\RssFeedLoader: ~
+    Symfony\AI\Store\Document\Loader\MarkdownLoader: ~
     Symfony\AI\Store\Document\Transformer\TextSplitTransformer: ~
     Symfony\AI\Store\Document\Transformer\TextTrimTransformer: ~
+
+    app.documentation_loader:
+        class: 'App\Documentation\RepositoryMarkdownLoader'
+        arguments:
+            $canonicalBaseUrl: '%env(DOCUMENTATION_BASE_URL)%'
+            $repository: '%env(DOCUMENTATION_REPOSITORY)%'
+
+    app.documentation_search:
+        class: 'Symfony\AI\Agent\Bridge\SimilaritySearch\SimilaritySearch'
+        arguments:
+            $retriever: '@ai.retriever.documentation'
 
     app.filter.week_of_symfony:
         class: 'Symfony\AI\Store\Document\Filter\TextContainsFilter'
