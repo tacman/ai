@@ -18,8 +18,6 @@ use Symfony\AI\Agent\Toolbox\Attribute\AsTool;
  *
  * @author Christopher Hertel <mail@christopher-hertel.de>
  */
-#[AsTool('search_by_director', 'Find all movies of a director by their full name, e.g. "Quentin Tarantino" or "Christopher Nolan".', method: 'byDirector')]
-#[AsTool('search_by_actor', 'Find all movies an actor or actress plays in by their full name, e.g. "Keanu Reeves" or "Uma Thurman".', method: 'byActor')]
 final class MovieFilter
 {
     public function __construct(
@@ -32,6 +30,7 @@ final class MovieFilter
      *
      * @return array<int, Movie>
      */
+    #[AsTool('search_by_director', 'Find all movies of a director by their full name, e.g. "Quentin Tarantino" or "Christopher Nolan".')]
     public function byDirector(string $director): array
     {
         return $this->movies->findByDirector($director);
@@ -42,6 +41,7 @@ final class MovieFilter
      *
      * @return list<Movie>
      */
+    #[AsTool('search_by_actor', 'Find all movies an actor or actress plays in by their full name, e.g. "Keanu Reeves" or "Uma Thurman".')]
     public function byActor(string $actor): array
     {
         return array_values(array_filter(
