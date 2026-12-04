@@ -10,11 +10,10 @@
  */
 
 use Symfony\AI\Platform\Bridge\HuggingFace\Factory;
-use Symfony\AI\Platform\Bridge\HuggingFace\Task;
 
 require_once dirname(__DIR__).'/bootstrap.php';
 
-$platform = Factory::createPlatform(env('HUGGINGFACE_KEY'), httpClient: http_client());
+$platform = Factory::createPlatform(env('HUGGINGFACE_API_KEY'), httpClient: http_client());
 
 $longText = <<<TEXT
     The tower is 324 metres (1,063 ft) tall, about the same height as an 81-storey building, and the tallest structure
@@ -26,8 +25,6 @@ $longText = <<<TEXT
     free-standing structure in France after the Millau Viaduct.
     TEXT;
 
-$result = $platform->invoke('facebook/bart-large-cnn', $longText, [
-    'task' => Task::SUMMARIZATION,
-]);
+$result = $platform->invoke('facebook/bart-large-cnn', $longText);
 
 echo $result->asText().\PHP_EOL;

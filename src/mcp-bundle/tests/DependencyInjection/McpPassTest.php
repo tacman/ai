@@ -11,12 +11,15 @@
 
 namespace Symfony\AI\McpBundle\Tests\DependencyInjection;
 
-use Mcp\Capability\Attribute\McpPrompt;
-use Mcp\Capability\Attribute\McpResource;
-use Mcp\Capability\Attribute\McpResourceTemplate;
-use Mcp\Capability\Attribute\McpTool;
 use Mcp\Schema\Icon;
 use Mcp\Schema\ToolAnnotations;
+use Mcp\Server\Capability\Attribute\CompletionProvider;
+use Mcp\Server\Capability\Attribute\McpPrompt;
+use Mcp\Server\Capability\Attribute\McpResource;
+use Mcp\Server\Capability\Attribute\McpResourceTemplate;
+use Mcp\Server\Capability\Attribute\McpTool;
+use Mcp\Server\Capability\Attribute\Schema;
+use Mcp\Server\Capability\Completion\ProviderInterface;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\McpBundle\DependencyInjection\McpPass;
 use Symfony\AI\McpBundle\Exception\LogicException;
@@ -25,6 +28,7 @@ use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
+use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 final class McpPassTest extends TestCase
 {
@@ -105,6 +109,52 @@ final class McpPassTest extends TestCase
         $this->assertCount(1, $this->callsNamed($container, 'addTool'));
     }
 
+    public function testKeepsPercentSignsInToolMetadataLiteral()
+    {
+        $container = $this->containerWithBuilder();
+        $container->setDefinition(PercentTool::class, (new Definition(PercentTool::class))->addTag('mcp.tool', ['method' => 'search']));
+
+        (new McpPass())->process($container);
+
+        $arguments = $this->resolved($container, $this->callsNamed($container, 'addTool')[0][1]);
+        $this->assertSame('discount', $arguments[1]);
+        $this->assertSame('Get 50%off% today', $arguments[2]);
+        $this->assertSame('Filter with "%" wildcards, 100% free', $arguments[3]);
+        $this->assertSame(['%title%', null, null, null, null], $arguments[4]);
+        $this->assertSame('Filter, "%" wildcard. Default "%" matches everything.', $arguments[5]['properties']['query']['description']);
+        $this->assertSame('%', $arguments[5]['properties']['query']['default']);
+        $this->assertSame([['https://example.com/icon%20one.png', null, null]], $arguments[6]);
+        $this->assertSame(['%key%' => '%value%'], $arguments[7]);
+        $this->assertSame(['type' => 'object', 'description' => 'Share in %percent%'], $arguments[8]);
+    }
+
+    public function testKeepsPercentSignsInPromptAndResourceMetadataLiteral()
+    {
+        $container = $this->containerWithBuilder();
+        $container->setDefinition(PercentPrompt::class, (new Definition(PercentPrompt::class))->addTag('mcp.prompt', ['method' => 'discount']));
+        $container->setDefinition(PercentResource::class, (new Definition(PercentResource::class))->addTag('mcp.resource', ['method' => 'read']));
+        $container->setDefinition(PercentTemplate::class, (new Definition(PercentTemplate::class))->addTag('mcp.resource_template', ['method' => 'read']));
+
+        (new McpPass())->process($container);
+
+        $prompt = $this->resolved($container, $this->callsNamed($container, 'addPrompt')[0][1]);
+        $this->assertSame('%discount%', $prompt[1]);
+        $this->assertSame('50%off%', $prompt[2]);
+        $this->assertSame('Get 50% off', $prompt[3]);
+
+        $resource = $this->resolved($container, $this->callsNamed($container, 'addResource')[0][1]);
+        $this->assertSame('file:///my%20docs/%readme%', $resource[1]);
+        $this->assertSame('%readme%', $resource[2]);
+        $this->assertSame('%title%', $resource[3]);
+        $this->assertSame('100% up to date', $resource[4]);
+
+        $template = $this->resolved($container, $this->callsNamed($container, 'addResourceTemplate')[0][1]);
+        $this->assertSame('file:///my%20docs/{name}', $template[1]);
+        $this->assertSame('%docs%', $template[2]);
+        $this->assertSame('%title%', $template[3]);
+        $this->assertSame('100% of the docs', $template[4]);
+    }
+
     public function testRegistersPrompt()
     {
         $container = $this->containerWithBuilder();
@@ -116,6 +166,18 @@ final class McpPassTest extends TestCase
         $this->assertCount(1, $calls);
         $this->assertSame([GreetingPrompt::class, 'greeting'], $calls[0][1][0]);
         $this->assertSame('greeting', $calls[0][1][1]);
+    }
+
+    public function testReferencesCompletionProviderServices()
+    {
+        $container = $this->containerWithBuilder();
+        $container->setDefinition(TopicCompletionProvider::class, new Definition(TopicCompletionProvider::class));
+        $container->setDefinition(CompletingPrompt::class, (new Definition(CompletingPrompt::class))->addTag('mcp.prompt', ['method' => 'talk']));
+
+        (new McpPass())->process($container);
+
+        $this->assertCount(1, $this->callsNamed($container, 'addPrompt'));
+        $this->assertArrayHasKey(TopicCompletionProvider::class, $this->locatorServices($container));
     }
 
     public function testRegistersResource()
@@ -291,6 +353,84 @@ final class McpPassTest extends TestCase
         (new McpPass())->process($container);
     }
 
+    public function testRegistersTheIsGrantedToolListenerWithSecurity()
+    {
+        $container = $this->containerWithBuilder(['default' => [], 'stdio' => []]);
+        $container->setDefinition('controller.is_granted_attribute_listener', new Definition());
+        $container->setDefinition('mcp.server.default.controller', new Definition());
+        $container->setDefinition(TimeTool::class, (new Definition(TimeTool::class))->addTag('mcp.tool', ['method' => 'getCurrentTime']));
+        $container->setDefinition(GrantedTool::class, (new Definition(GrantedTool::class))
+            ->addTag('mcp.tool', ['method' => 'deleteAccount'])
+            ->addTag('mcp.tool', ['method' => 'listAccounts']));
+        $container->setDefinition(GrantedClassTool::class, (new Definition(GrantedClassTool::class))->addTag('mcp.tool', ['method' => '__invoke']));
+
+        (new McpPass())->process($container);
+
+        $this->assertTrue($container->getDefinition('mcp.security.is_granted_tool_listener')->hasTag('kernel.event_subscriber'));
+        $this->assertSame([[
+            'mcp.server.default.controller::handle' => [
+                'delete-account' => [GrantedTool::class, 'deleteAccount'],
+                'listAccounts' => [GrantedTool::class, 'listAccounts'],
+                'GrantedClassTool' => [GrantedClassTool::class, '__invoke'],
+            ],
+        ]], $container->getDefinition('mcp.security.is_granted_tool_listener')->getArguments());
+    }
+
+    public function testRegistersTheIsGrantedToolListenerForAppTools()
+    {
+        $container = $this->containerWithBuilder();
+        $container->setDefinition('controller.is_granted_attribute_listener', new Definition());
+        $container->setDefinition('mcp.server.default.controller', new Definition());
+        $container->setParameter('mcp.servers.app_tools', ['default' => [
+            'dashboard' => [GrantedClassTool::class, '__invoke'],
+            'delete_from_app' => [GrantedTool::class, 'deleteAccount'],
+            'time_from_app' => [TimeTool::class, 'getCurrentTime'],
+        ]]);
+
+        (new McpPass())->process($container);
+
+        $this->assertSame([[
+            'mcp.server.default.controller::handle' => [
+                'dashboard' => [GrantedClassTool::class, '__invoke'],
+                'delete_from_app' => [GrantedTool::class, 'deleteAccount'],
+            ],
+        ]], $container->getDefinition('mcp.security.is_granted_tool_listener')->getArguments());
+    }
+
+    public function testIsGrantedWithoutSecurityThrows()
+    {
+        $container = $this->containerWithBuilder();
+        $container->setDefinition('mcp.server.default.controller', new Definition());
+        $container->setDefinition(GrantedTool::class, (new Definition(GrantedTool::class))->addTag('mcp.tool', ['method' => 'deleteAccount']));
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage(\sprintf('The "%s::deleteAccount()" MCP tool has an #[IsGranted] attribute, but SecurityBundle is not enabled. Run "composer require symfony/security-bundle".', GrantedTool::class));
+
+        (new McpPass())->process($container);
+    }
+
+    public function testIsGrantedWithoutHttpTransportNeedsNoSecurity()
+    {
+        $container = $this->containerWithBuilder();
+        $container->setDefinition(GrantedTool::class, (new Definition(GrantedTool::class))->addTag('mcp.tool', ['method' => 'deleteAccount']));
+
+        (new McpPass())->process($container);
+
+        $this->assertFalse($container->hasDefinition('mcp.security.is_granted_tool_listener'));
+    }
+
+    public function testDoesNotRegisterTheIsGrantedToolListenerWithoutGrantedTools()
+    {
+        $container = $this->containerWithBuilder();
+        $container->setDefinition('controller.is_granted_attribute_listener', new Definition());
+        $container->setDefinition('mcp.server.default.controller', new Definition());
+        $container->setDefinition(TimeTool::class, (new Definition(TimeTool::class))->addTag('mcp.tool', ['method' => 'getCurrentTime']));
+
+        (new McpPass())->process($container);
+
+        $this->assertFalse($container->hasDefinition('mcp.security.is_granted_tool_listener'));
+    }
+
     /**
      * @param array<string, array<string, list<string>>> $elements
      */
@@ -309,6 +449,29 @@ final class McpPassTest extends TestCase
         $container->setParameter('mcp.servers.elements', $elements);
 
         return $container;
+    }
+
+    /**
+     * Resolves the arguments the way the compiled container will see them, unwrapping inline definitions to their arguments.
+     */
+    private function resolved(ContainerBuilder $container, mixed $value): mixed
+    {
+        if ($value instanceof Definition) {
+            return $this->resolved($container, $value->getArguments());
+        }
+
+        if (\is_array($value)) {
+            $resolved = [];
+            foreach ($value as $key => $item) {
+                $resolved[$this->resolved($container, $key)] = $this->resolved($container, $item);
+            }
+
+            return $resolved;
+        }
+
+        $bag = $container->getParameterBag();
+
+        return $bag->unescapeValue($bag->resolveValue($value));
     }
 
     /**
@@ -397,6 +560,33 @@ class InvokableTool
     }
 }
 
+class GrantedTool
+{
+    #[McpTool(name: 'delete-account')]
+    #[IsGranted('ROLE_ADMIN')]
+    public function deleteAccount(string $id): string
+    {
+        return $id;
+    }
+
+    #[McpTool]
+    #[IsGranted('ROLE_USER')]
+    public function listAccounts(): string
+    {
+        return '';
+    }
+}
+
+#[McpTool]
+#[IsGranted('ROLE_ADMIN')]
+class GrantedClassTool
+{
+    public function __invoke(): string
+    {
+        return 'ok';
+    }
+}
+
 class ParameterlessTool
 {
     #[McpTool(name: 'parameterless-tool')]
@@ -438,5 +628,70 @@ class PlainService
     public function run(): string
     {
         return 'ok';
+    }
+}
+
+class PercentTool
+{
+    #[McpTool(
+        name: 'discount',
+        title: 'Get 50%off% today',
+        description: 'Filter with "%" wildcards, 100% free',
+        annotations: new ToolAnnotations(title: '%title%'),
+        icons: [new Icon('https://example.com/icon%20one.png')],
+        meta: ['%key%' => '%value%'],
+        outputSchema: ['type' => 'object', 'description' => 'Share in %percent%'],
+    )]
+    public function search(
+        #[Schema(description: 'Filter, "%" wildcard. Default "%" matches everything.')]
+        string $query = '%',
+    ): string {
+        return $query;
+    }
+}
+
+class PercentPrompt
+{
+    #[McpPrompt(name: '%discount%', title: '50%off%', description: 'Get 50% off')]
+    public function discount(): string
+    {
+        return 'Get 50% off';
+    }
+}
+
+class PercentResource
+{
+    #[McpResource(uri: 'file:///my%20docs/%readme%', name: '%readme%', title: '%title%', description: '100% up to date')]
+    public function read(): string
+    {
+        return '100%';
+    }
+}
+
+class PercentTemplate
+{
+    #[McpResourceTemplate(uriTemplate: 'file:///my%20docs/{name}', name: '%docs%', title: '%title%', description: '100% of the docs')]
+    public function read(string $name): string
+    {
+        return $name;
+    }
+}
+
+class TopicCompletionProvider implements ProviderInterface
+{
+    public function getCompletions(string $currentValue): array
+    {
+        return ['mcp', 'symfony'];
+    }
+}
+
+class CompletingPrompt
+{
+    #[McpPrompt(name: 'talk')]
+    public function talk(
+        #[CompletionProvider(provider: TopicCompletionProvider::class)] string $topic,
+        #[CompletionProvider(values: ['short', 'long'])] string $length,
+    ): string {
+        return $topic.' '.$length;
     }
 }

@@ -12,12 +12,19 @@ turns the server's tool list into `Symfony\AI\Platform\Tool\Tool` definitions an
 forwards every call, without reflecting on them the way local `#[AsTool]` services
 are handled. Tool names are prefixed with the server's short name — a `read_file`
 tool on a server named `filesystem` becomes `filesystem_read_file` — so several
-servers can be attached to the same agent without their names colliding.
+servers can be attached to the same agent without their names colliding. A tool's
+MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`)
+reach `Tool::getMetadata()` under their own spec field names, so a listener can decide
+things like whether a call needs approval without asking the server again.
+Metadata is the canonical source: `Tool::getEffectHints()` derives nullable hints
+from it, preserving omitted values. `Tool::isReadOnly()`, `isDestructive()`,
+`isIdempotent()` and `isOpenWorld()` apply conservative defaults; read-only tools
+are non-destructive and idempotent regardless of the other two raw hints.
 
 Standalone, a toolset is reached through the official `mcp/sdk` client:
 
 ```php
-use Mcp\Client;
+use Mcp\Client\Client;
 use Mcp\Client\Transport\StdioTransport;
 use Symfony\AI\Agent\Agent;
 use Symfony\AI\Agent\Bridge\Mcp\ClientToolset;
@@ -32,6 +39,14 @@ In a Symfony application, configure the connection once with the MCP bundle's
 `mcp.clients:` option and point an agent at it with an `mcp_server:` entry in the AI
 bundle's `tools:` list instead — the bundles adapt the already-configured connection
 rather than opening a second one.
+
+MCP Documentation
+-----------------
+
+ * [Specification](https://modelcontextprotocol.io/specification/latest)
+ * [Tools](https://modelcontextprotocol.io/specification/latest/server/tools)
+ * [Transports](https://modelcontextprotocol.io/specification/latest/basic/transports)
+ * [Official PHP SDK](https://github.com/modelcontextprotocol/php-sdk)
 
 Resources
 ---------

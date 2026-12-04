@@ -64,6 +64,7 @@ final class ModelClientTest extends TestCase
             'topP' => 0.9,
             'tools' => [['name' => 'get_weather']],
             'tool_config' => ['function_calling_config' => ['mode' => 'ANY']],
+            'service_tier' => 'priority',
             'server_tools' => ['google_search' => true],
         ];
 
@@ -74,12 +75,44 @@ final class ModelClientTest extends TestCase
             $this->assertSame(0.9, $body['generationConfig']['topP']);
             $this->assertSame([['functionDeclarations' => [['name' => 'get_weather']]], ['google_search' => []]], $body['tools']);
             $this->assertSame(['function_calling_config' => ['mode' => 'ANY']], $body['tool_config']);
+            $this->assertSame('priority', $body['service_tier']);
+            $this->assertArrayNotHasKey('service_tier', $body['generationConfig']);
 
             return new JsonMockResponse(['candidates' => []]);
         });
 
         $client = new ModelClient($httpClient, 'test-api-key');
         $client->request(new Gemini('gemini-1.5-flash'), $payload, $options);
+    }
+
+    public function testCanonicalMaxOutputTokensIsRenamedToMaxOutputTokensCamelCase()
+    {
+        $httpClient = new MockHttpClient(function (string $method, string $url, array $options) {
+            $body = json_decode($options['body'], true);
+
+            $this->assertSame(500, $body['generationConfig']['maxOutputTokens']);
+            $this->assertArrayNotHasKey('max_output_tokens', $body['generationConfig']);
+
+            return new JsonMockResponse(['candidates' => []]);
+        });
+
+        $client = new ModelClient($httpClient, 'test-api-key');
+        $client->request(new Gemini('gemini-1.5-flash'), ['contents' => []], ['max_output_tokens' => 500]);
+    }
+
+    public function testExplicitMaxOutputTokensWinsOverCanonicalOption()
+    {
+        $httpClient = new MockHttpClient(function (string $method, string $url, array $options) {
+            $body = json_decode($options['body'], true);
+
+            $this->assertSame(2000, $body['generationConfig']['maxOutputTokens']);
+            $this->assertArrayNotHasKey('max_output_tokens', $body['generationConfig']);
+
+            return new JsonMockResponse(['candidates' => []]);
+        });
+
+        $client = new ModelClient($httpClient, 'test-api-key');
+        $client->request(new Gemini('gemini-1.5-flash'), ['contents' => []], ['maxOutputTokens' => 2000, 'max_output_tokens' => 500]);
     }
 
     public function testRequestWithStreamUsesDifferentEndpoint()

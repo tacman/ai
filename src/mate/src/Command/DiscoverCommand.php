@@ -72,6 +72,22 @@ class DiscoverCommand extends Command
             return Command::SUCCESS;
         }
 
+        if (!$composerMode) {
+            return $this->discover($io, false);
+        }
+
+        // A Composer script that calls discover must not abort composer install when discovery breaks.
+        try {
+            return $this->discover($io, true);
+        } catch (\Throwable $e) {
+            $io->getErrorStyle()->writeln('<comment>AI Mate:</comment> Extension discovery failed: '.$e->getMessage());
+
+            return Command::SUCCESS;
+        }
+    }
+
+    private function discover(SymfonyStyle $io, bool $composerMode): int
+    {
         $extensions = $this->extensionDiscovery->discover();
         $rootProjectExtension = $this->extensionDiscovery->discoverRootProject();
 
@@ -265,7 +281,7 @@ class DiscoverCommand extends Command
     }
 
     /**
-     * @param array{instructions_file_updated: bool, agents_file_updated: bool, claude_file_updated: bool} $materializationResult
+     * @param array{instructions_file_updated: bool, agents_file_updated: bool, claude_file_updated: bool|null} $materializationResult
      */
     private function displayInstructionsStatus(SymfonyStyle $io, array $materializationResult): void
     {
@@ -281,9 +297,9 @@ class DiscoverCommand extends Command
             $io->warning('Failed to update AGENTS.md managed instructions block.');
         }
 
-        if ($materializationResult['claude_file_updated']) {
+        if (true === $materializationResult['claude_file_updated']) {
             $io->text('Updated <info>CLAUDE.md</info> to import AGENTS.md.');
-        } else {
+        } elseif (false === $materializationResult['claude_file_updated']) {
             $io->warning('Failed to update CLAUDE.md to import AGENTS.md.');
         }
     }

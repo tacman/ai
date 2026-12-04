@@ -10,12 +10,12 @@ Symfony 8.0 demo application showcasing the Symfony AI components: RAG over the 
 
 ### Setup
 ```bash
-docker compose up -d                          # Start PostgreSQL (pgvector)
+docker compose up -d                          # Start PostgreSQL (pgvector) and Mercure, `symfony serve` does it as well
 composer install
 echo "OPENAI_API_KEY='sk-...'" > .env.local   # HUGGINGFACE_API_KEY only if you wire HF agents
 
 # Vector store must be set up before indexing
-symfony console ai:store:setup ai.store.postgres.symfony_blog
+symfony console ai:store:setup blog
 symfony console ai:store:index blog -vv
 symfony console ai:store:retrieve blog "Week of Symfony"
 
@@ -52,9 +52,9 @@ symfony console app:blog:stream               # Streams the blog agent to the te
 ## Architecture
 
 ### AI Platforms
-`config/packages/ai.yaml` registers two platforms: `openai` and `huggingface`. Every agent currently routes to OpenAI — `blog` and `stream` on `gpt-4.1`, everything else (`youtube`, `recipe`, `wikipedia`, `mcp`, `speech`, `orchestrator`, `technical`, `fallback`) on `gpt-5-mini`. Speech also uses OpenAI `whisper-1` for STT and `tts-1` for TTS; the vectorizer uses `text-embedding-ada-002`. Hugging Face is configured but unused by any agent — wire it in explicitly if needed.
+`config/packages/ai.yaml` registers two platforms: `openai` and `huggingface`. Every agent except `document` (Mistral `mistral-medium-latest`) routes to OpenAI `gpt-6-luna` (`wikipedia` needs it for the commentary phase of gpt-5.4+). Speech also uses OpenAI `whisper-1` for STT and `gpt-4o-mini-tts` for TTS; the vectorizer uses `text-embedding-ada-002`. Hugging Face is configured but unused by any agent — wire it in explicitly if needed.
 
-The `Video` feature is the exception: `src/Video/TwigComponent.php` calls `PlatformInterface::invoke('gpt-5.2', ...)` directly (no agent in `ai.yaml`, no session, no tools) for one-shot webcam frame captioning.
+The `Video` feature is the exception: `src/Video/TwigComponent.php` calls `PlatformInterface::invoke('gpt-6-luna', ...)` directly (no agent in `ai.yaml`, no session, no tools) for one-shot webcam frame captioning.
 
 ### Chat Feature Pattern
 Most user-facing features under `src/<Feature>/` are a trio:
@@ -62,7 +62,9 @@ Most user-facing features under `src/<Feature>/` are a trio:
 2. `TwigComponent.php` — a Symfony UX LiveComponent that drives the UI with no custom JS.
 3. Agent definition in `config/packages/ai.yaml` (prompt, tools, memory, platform, model).
 
-Features following this trio: `Blog`, `Stream`, `YouTube`, `Recipe`, `Wikipedia`, `Speech`, `Mcp`. Exceptions: `Video` (direct platform call, described above) and `Crop` (custom `CropForm` + `ImageCropper` rather than chat). Reset button clears the session key.
+Features following this trio: `Blog`, `Stream`, `YouTube`, `Recipe`, `Speech`, `Mcp`.
+
+`Wikipedia` runs its agent outside the request: `Chat` stores the conversation in the cache (`Conversations`) and dispatches a `Research` message to the `async` Messenger transport. `ResearchHandler` streams the agent in the worker and publishes Turbo Streams (`templates/wikipedia/_research.html.twig`) to the conversation's Mercure topic, which the component listens to with `turbo_stream_from()`. The worker is long-running: restart it after code changes, unless `symfony serve` runs it. Exceptions: `Video` (direct platform call, described above) and `Crop` (custom `CropForm` + `ImageCropper` rather than chat). Reset button clears the session key.
 
 ### RAG Pipeline (Blog)
 Index: RSS feed loader → `TextContainsFilter` (keeps only "Week of Symfony" posts, wired as `app.filter.week_of_symfony`) → `TextSplitTransformer` + `TextTrimTransformer` → OpenAI `text-embedding-ada-002` → pgvector store (`symfony_blog` table, cosine distance).
@@ -70,7 +72,7 @@ Retrieval: `SimilaritySearch` is constructed with `$retriever: '@ai.retriever.bl
 The `blog` agent also attaches `App\Blog\SymfonyVersionsMemory` under `memory:` — memories are distinct from tools and are merged into context automatically.
 
 ### Multi-Agent Orchestration (`support`)
-`ai.multi_agent.support` defines an `orchestrator` that hands off to `technical` on keyword match (`bug`, `problem`, `technical`, `error`, `code`, `debug`) and otherwise falls through to `fallback`. All three are OpenAI `gpt-5-mini` single agents under `ai.agent.*`. Routing changes go under `ai.multi_agent`, model/prompt changes under `ai.agent`.
+`ai.multi_agent.support` defines an `orchestrator` that hands off to `technical` on keyword match (`bug`, `problem`, `technical`, `error`, `code`, `debug`) and otherwise falls through to `fallback`. All three are OpenAI `gpt-6-luna` single agents under `ai.agent.*`. Routing changes go under `ai.multi_agent`, model/prompt changes under `ai.agent`.
 
 ### Speech Agent + Subagent Pattern
 The `speech` agent demonstrates two composition features:

@@ -15,6 +15,7 @@ use Mcp\Schema\Content\ImageContent;
 use Mcp\Schema\Content\TextContent;
 use Mcp\Schema\Result\CallToolResult;
 use Mcp\Schema\Tool as McpTool;
+use Mcp\Schema\ToolAnnotations;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Symfony\AI\Agent\Bridge\Mcp\Exception\ConnectionException;
@@ -63,6 +64,13 @@ final class McpToolboxTest extends TestCase
         $this->assertSame('fs.echo', $toolbox->getTools()[0]->getName());
     }
 
+    public function testEmptyPrefixLeavesTheRemoteNamesUnchanged()
+    {
+        $toolbox = new McpToolbox(new StaticToolset(tools: [$this->remoteTool('echo')]), '');
+
+        $this->assertSame('echo', $toolbox->getTools()[0]->getName());
+    }
+
     public function testToolWithoutArgumentsHasNoParameters()
     {
         $toolset = new StaticToolset(tools: [
@@ -73,6 +81,85 @@ final class McpToolboxTest extends TestCase
         $this->assertNull((new McpToolbox($toolset))->getTools()[0]->getParameters());
     }
 
+    public function testAnnotationsBecomeToolMetadata()
+    {
+        $toolset = new StaticToolset(tools: [
+            new McpTool(
+                name: 'delete',
+                title: null,
+                inputSchema: ['type' => 'object', 'properties' => new \stdClass(), 'required' => []],
+                description: null,
+                annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false),
+            ),
+        ]);
+
+        $tool = (new McpToolbox($toolset))->getTools()[0];
+        $metadata = $tool->getMetadata();
+
+        $this->assertFalse($tool->isReadOnly());
+        $this->assertTrue($tool->isDestructive());
+        $this->assertFalse($tool->isIdempotent());
+        $this->assertFalse($tool->isOpenWorld());
+
+        $this->assertSame([
+            'readOnlyHint' => false,
+            'destructiveHint' => true,
+            'idempotentHint' => false,
+            'openWorldHint' => false,
+        ], $metadata);
+    }
+
+    public function testOnlyTheHintsTheServerSentBecomeMetadata()
+    {
+        $toolset = new StaticToolset(tools: [
+            new McpTool(
+                name: 'search',
+                title: null,
+                inputSchema: ['type' => 'object', 'properties' => new \stdClass(), 'required' => []],
+                description: null,
+                annotations: new ToolAnnotations(readOnlyHint: true),
+            ),
+        ]);
+
+        $tool = (new McpToolbox($toolset))->getTools()[0];
+
+        $this->assertTrue($tool->isReadOnly());
+        $this->assertFalse($tool->isDestructive());
+        $this->assertTrue($tool->isIdempotent());
+        $this->assertNull($tool->getEffectHints()->destructiveHint);
+        $this->assertNull($tool->getEffectHints()->idempotentHint);
+        $this->assertTrue($tool->isOpenWorld());
+        $this->assertSame(['readOnlyHint' => true], $tool->getMetadata());
+    }
+
+    public function testNoAnnotationsMeansNoMetadata()
+    {
+        $toolbox = new McpToolbox(new StaticToolset(tools: [$this->remoteTool('echo')]));
+
+        $tool = $toolbox->getTools()[0];
+
+        $this->assertSame([], $tool->getMetadata());
+        $this->assertFalse($tool->isReadOnly());
+        $this->assertTrue($tool->isDestructive());
+        $this->assertFalse($tool->isIdempotent());
+        $this->assertTrue($tool->isOpenWorld());
+    }
+
+    public function testAnnotationsTitleIsNotMetadataSinceItIsDeprecatedInFavorOfToolTitle()
+    {
+        $toolset = new StaticToolset(tools: [
+            new McpTool(
+                name: 'search',
+                title: null,
+                inputSchema: ['type' => 'object', 'properties' => new \stdClass(), 'required' => []],
+                description: null,
+                annotations: new ToolAnnotations(title: 'Search', readOnlyHint: true),
+            ),
+        ]);
+
+        $this->assertSame(['readOnlyHint' => true], (new McpToolbox($toolset))->getTools()[0]->getMetadata());
+    }
+
     public function testRemoteToolsAreListedOnlyOnce()
     {
         $toolset = new StaticToolset(tools: [$this->remoteTool('echo')]);
@@ -81,6 +168,45 @@ final class McpToolboxTest extends TestCase
         $toolbox->getTools();
         $toolbox->getTools();
 
+        $this->assertSame(1, $toolset->listCalls);
+    }
+
+    public function testResetListsTheRemoteToolsAgain()
+    {
+        $toolset = new StaticToolset(tools: [$this->remoteTool('echo')]);
+        $toolbox = new McpToolbox($toolset);
+
+        $toolbox->getTools();
+        $toolbox->reset();
+        $toolbox->getTools();
+
+        $this->assertSame(2, $toolset->listCalls);
+    }
+
+    public function testResetBeforeAnyListingIsHarmless()
+    {
+        $toolset = new StaticToolset(tools: [$this->remoteTool('echo')]);
+        $toolbox = new McpToolbox($toolset);
+
+        $toolbox->reset();
+
+        $this->assertCount(1, $toolbox->getTools());
+        $this->assertSame(1, $toolset->listCalls);
+    }
+
+    public function testResetKeepsTheRetryDelayOfAnUnreachableServer()
+    {
+        $clock = new MockClock();
+        $toolset = new StaticToolset(tools: [$this->remoteTool('echo')], listFailure: $this->unreachable());
+        $toolbox = new McpToolbox($toolset, retryAfter: 60, clock: $clock);
+
+        $this->assertSame([], $toolbox->getTools());
+
+        $toolset->listFailure = null;
+        $toolbox->reset();
+        $clock->sleep(30);
+
+        $this->assertSame([], $toolbox->getTools());
         $this->assertSame(1, $toolset->listCalls);
     }
 

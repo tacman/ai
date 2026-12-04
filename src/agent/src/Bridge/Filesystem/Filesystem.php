@@ -50,8 +50,8 @@ final class Filesystem
         private readonly bool $allowWrite = true,
         private readonly bool $allowDelete = false,
         array $allowedExtensions = [],
-        array $deniedExtensions = ['php', 'phar', 'sh', 'exe', 'bat'],
-        array $deniedPatterns = ['.*', '*.env*'],
+        array $deniedExtensions = PathValidator::DEFAULT_DENIED_EXTENSIONS,
+        array $deniedPatterns = PathValidator::DEFAULT_DENIED_PATTERNS,
         private readonly int $maxReadSize = 10485760,
     ) {
         $this->pathValidator = new PathValidator($basePath, $allowedExtensions, $deniedExtensions, $deniedPatterns);
@@ -151,8 +151,9 @@ final class Filesystem
     {
         $this->assertWriteAllowed();
 
-        if (is_dir($source)) {
-            $resolvedSource = $this->pathValidator->validateDirectory($source);
+        $resolvedSource = $this->pathValidator->validateDirectory($source);
+
+        if (is_dir($resolvedSource)) {
             $resolvedDestination = $this->pathValidator->validateDirectory($destination, mustExist: false);
         } else {
             $resolvedSource = $this->pathValidator->validate($source);
@@ -178,9 +179,9 @@ final class Filesystem
     {
         $this->assertDeleteAllowed();
 
-        if (is_dir($path) || is_dir($this->pathValidator->getBasePath().'/'.$path)) {
-            $resolvedPath = $this->pathValidator->validateDirectory($path);
-        } else {
+        $resolvedPath = $this->pathValidator->validateDirectory($path);
+
+        if (!is_dir($resolvedPath)) {
             $resolvedPath = $this->pathValidator->validate($path);
         }
 

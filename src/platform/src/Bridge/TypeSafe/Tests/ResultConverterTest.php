@@ -12,10 +12,10 @@
 namespace Symfony\AI\Platform\Bridge\TypeSafe\Tests;
 
 use PHPUnit\Framework\TestCase;
-use Symfony\AI\Platform\Bridge\TypeSafe\Answer\Answers;
+use Symfony\AI\Platform\Bridge\Decision\Answer\Answers;
+use Symfony\AI\Platform\Bridge\Decision\TokenUsageExtractor;
 use Symfony\AI\Platform\Bridge\TypeSafe\Jev;
 use Symfony\AI\Platform\Bridge\TypeSafe\ResultConverter;
-use Symfony\AI\Platform\Bridge\TypeSafe\TokenUsageExtractor;
 use Symfony\AI\Platform\Exception\AuthenticationException;
 use Symfony\AI\Platform\Exception\BadRequestException;
 use Symfony\AI\Platform\Exception\RateLimitExceededException;
@@ -195,7 +195,7 @@ final class ResultConverterTest extends TestCase
     public function testItIgnoresValidationErrorsWithMalformedLocation()
     {
         $this->expectException(BadRequestException::class);
-        $this->expectExceptionMessage('Unprocessable Entity');
+        $this->expectExceptionMessage('HTTP 422 returned for "https://api.typesafe.ai/v1/systemone".');
 
         (new ResultConverter())->convert($this->createRawResult(['detail' => [
             ['type' => 'missing', 'loc' => 'body', 'msg' => 'Field required'],

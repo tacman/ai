@@ -14,6 +14,7 @@ namespace Symfony\AI\Agent\Bridge\Mcp;
 use Mcp\Schema\Content\Content;
 use Mcp\Schema\Content\TextContent;
 use Mcp\Schema\Result\CallToolResult;
+use Mcp\Schema\ToolAnnotations;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\AI\Agent\Bridge\Mcp\Exception\ToolErrorException;
@@ -24,13 +25,17 @@ use Symfony\AI\Platform\Tool\Tool;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Clock\MonotonicClock;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
 /**
  * The tools of one remote MCP server, as a toolbox.
  *
+ * The tool list is fetched once and kept until reset(), so a long-running process sees the tools a server
+ * adds or removes after its next reset.
+ *
  * @author Christopher Hertel <mail@christopher-hertel.de>
  */
-final class McpToolbox extends AbstractToolbox
+final class McpToolbox extends AbstractToolbox implements ResetInterface
 {
     /**
      * @var Tool[]
@@ -40,12 +45,12 @@ final class McpToolbox extends AbstractToolbox
     private ?\DateTimeImmutable $retryListingAt = null;
 
     /**
-     * @param string $prefix     Prefixes every remote tool name, defaults to "<server>_"
-     * @param int    $retryAfter Seconds a server whose tools could not be listed is skipped before it is asked again
+     * @param ?string $prefix     Prefixes every remote tool name: "<server>_" when null (the default), none when ""
+     * @param int     $retryAfter Seconds a server whose tools could not be listed is skipped before it is asked again
      */
     public function __construct(
         private readonly ToolsetInterface $toolset,
-        private readonly string $prefix = '',
+        private readonly ?string $prefix = null,
         LoggerInterface $logger = new NullLogger(),
         ?EventDispatcherInterface $eventDispatcher = null,
         private readonly int $retryAfter = 60,
@@ -76,7 +81,7 @@ final class McpToolbox extends AbstractToolbox
             return [];
         }
 
-        $prefix = '' !== $this->prefix ? $this->prefix : $this->toolset->getName().'_';
+        $prefix = $this->prefix ?? $this->toolset->getName().'_';
 
         $toolsMetadata = [];
         foreach ($remoteTools as $remote) {
@@ -91,10 +96,20 @@ final class McpToolbox extends AbstractToolbox
                 $prefix.$remote->name,
                 $remote->description ?? '',
                 $inputSchema,
+                $this->annotationsToMetadata($remote->annotations),
             );
         }
 
         return $this->toolsMetadata = $toolsMetadata;
+    }
+
+    /**
+     * Forgets the tool list, the next listing asks the server again. A server found unreachable is still
+     * skipped until its retry delay elapsed, so a reset per request does not pay its connect timeout each time.
+     */
+    public function reset(): void
+    {
+        unset($this->toolsMetadata);
     }
 
     protected function getExecutable(Tool $metadata): object
@@ -199,6 +214,26 @@ final class McpToolbox extends AbstractToolbox
         }
 
         return $value;
+    }
+
+    /**
+     * The server's hints, keyed by the MCP spec's own field names so a consumer (e.g. to decide
+     * whether a call needs approval) reads the same names the protocol documents. Every hint is
+     * optional on the wire; only the ones the server actually sent are set. `title` is dropped: it's
+     * deprecated in favor of `Tool::$title` and not one of the spec's hints.
+     *
+     * @return array<string, bool>
+     */
+    private function annotationsToMetadata(?ToolAnnotations $annotations): array
+    {
+        if (null === $annotations) {
+            return [];
+        }
+
+        $hints = $annotations->jsonSerialize();
+        unset($hints['title']);
+
+        return $hints;
     }
 
     /**

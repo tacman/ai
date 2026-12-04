@@ -11,20 +11,22 @@
 
 namespace Symfony\AI\McpBundle\Tests\DependencyInjection;
 
-use Mcp\Capability\Attribute\McpPrompt;
-use Mcp\Capability\Attribute\McpResource;
-use Mcp\Capability\Attribute\McpResourceTemplate;
-use Mcp\Capability\Attribute\McpTool;
-use Mcp\Capability\Registry;
-use Mcp\Capability\Registry\Loader\LoaderInterface;
 use Mcp\Schema\Icon;
-use Mcp\Server;
+use Mcp\Server\Capability\Attribute\McpPrompt;
+use Mcp\Server\Capability\Attribute\McpResource;
+use Mcp\Server\Capability\Attribute\McpResourceTemplate;
+use Mcp\Server\Capability\Attribute\McpTool;
+use Mcp\Server\Capability\Registry;
+use Mcp\Server\Capability\Registry\Loader\LoaderInterface;
 use Mcp\Server\Handler\Notification\NotificationHandlerInterface;
 use Mcp\Server\Handler\Request\RequestHandlerInterface;
 use Mcp\Server\Protocol;
+use Mcp\Server\Server;
+use Mcp\Server\Session\FileSessionLock;
 use Mcp\Server\Session\FileSessionStore;
 use Mcp\Server\Session\InMemorySessionStore;
 use Mcp\Server\Session\Psr16SessionStore;
+use Mcp\Server\Session\SymfonyLockSessionLock;
 use Mcp\Server\Stateless\RequestStateCodec;
 use Mcp\Server\Stateless\StatelessProtocol;
 use Mcp\Server\Subscription\InMemoryNotificationBus;
@@ -54,12 +56,14 @@ use Symfony\Component\EventDispatcher\EventDispatcher;
 
 class McpBundleTest extends TestCase
 {
-    public function testNoServersRegistersNothing()
+    public function testNoConfigurationRegistersOnlyTheRouteLoader()
     {
         $container = $this->buildContainer([]);
 
+        $routeLoader = $container->getDefinition('mcp.server.route_loader');
+        $this->assertTrue($routeLoader->hasTag('routing.loader'));
+        $this->assertSame([], $routeLoader->getArgument(0));
         $this->assertFalse($container->hasDefinition('mcp.server.default'));
-        $this->assertFalse($container->hasDefinition('mcp.server.route_loader'));
         $this->assertFalse($container->hasDefinition('mcp.data_collector'));
         $this->assertFalse($container->hasParameter('mcp.servers.elements'));
     }
@@ -338,6 +342,18 @@ class McpBundleTest extends TestCase
         ], $container->getDefinition('mcp.server.route_loader')->getArgument(0));
     }
 
+    public function testRouteLoaderIsRegisteredForAClientOnlyApplication()
+    {
+        $container = $this->buildContainer(['mcp' => ['clients' => [
+            'app' => ['servers' => ['site' => ['transport' => 'http', 'url' => 'http://localhost/mcp']]],
+        ]]]);
+
+        $routeLoader = $container->getDefinition('mcp.server.route_loader');
+        $this->assertTrue($routeLoader->hasTag('routing.loader'));
+        $this->assertSame([], $routeLoader->getArgument(0));
+        $this->assertFalse($container->hasDefinition('mcp.server.default'));
+    }
+
     public function testStdioCommandOnlyKnowsStdioServers()
     {
         $container = $this->buildContainer($this->config([
@@ -370,6 +386,23 @@ class McpBundleTest extends TestCase
 
         // No allowed hosts configured: keep the SDK default (localhost only).
         $this->assertNull($container->getDefinition('mcp.server.default.middleware_factory')->getArgument(0));
+        $this->assertSame([], $container->getDefinition('mcp.server.default.middleware_factory')->getArgument(1));
+    }
+
+    public function testDnsRebindingProtectionWithAllowedOrigins()
+    {
+        $container = $this->buildContainer($this->config(['default' => ['http' => ['allowed_origins' => ['http://localhost:6274']]]]));
+
+        $this->assertNull($container->getDefinition('mcp.server.default.middleware_factory')->getArgument(0));
+        $this->assertSame(['http://localhost:6274'], $container->getDefinition('mcp.server.default.middleware_factory')->getArgument(1));
+    }
+
+    public function testAllowedOriginsAreRejectedWithoutDnsRebindingProtection()
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('The "allowed_origins" option has no effect when "allowed_hosts" is false');
+
+        $this->buildContainer($this->config(['default' => ['http' => ['allowed_hosts' => false, 'allowed_origins' => ['https://app.example.com']]]]));
     }
 
     public function testDnsRebindingProtectionWithAllowedHosts()
@@ -384,6 +417,27 @@ class McpBundleTest extends TestCase
         $container = $this->buildContainer($this->config(['default' => ['http' => ['allowed_hosts' => false]]]));
 
         $this->assertFalse($container->getDefinition('mcp.server.default.middleware_factory')->getArgument(0));
+    }
+
+    public function testMaxBodyBytesDefaultsToTheSdkLimit()
+    {
+        $container = $this->buildContainer($this->config(['default' => []]));
+
+        $this->assertNull($container->getDefinition('mcp.server.default.controller')->getArgument(7));
+    }
+
+    public function testMaxBodyBytesIsPassedToTheController()
+    {
+        $container = $this->buildContainer($this->config(['default' => ['http' => ['max_body_bytes' => 20971520]]]));
+
+        $this->assertSame(20971520, $container->getDefinition('mcp.server.default.controller')->getArgument(7));
+    }
+
+    public function testMaxBodyBytesMustBePositive()
+    {
+        $this->expectException(InvalidConfigurationException::class);
+
+        $this->buildContainer($this->config(['default' => ['http' => ['max_body_bytes' => 0]]]));
     }
 
     public function testSessionStoreFileDefaultsAreScopedToTheServer()
@@ -458,6 +512,126 @@ class McpBundleTest extends TestCase
         $this->assertSame('session.handler', (string) $definition->getArgument(0));
         $this->assertSame('mcp-', $definition->getArgument(1));
         $this->assertSame(1800, $definition->getArgument(2));
+    }
+
+    public function testSessionLockIsOffByDefault()
+    {
+        $container = $this->buildContainer($this->config(['default' => []]));
+
+        $this->assertSame([], $this->callsNamed($container, 'setSessionLock'));
+        $this->assertFalse($container->hasDefinition('mcp.server.default.session.lock'));
+    }
+
+    public function testSessionLockSitsNextToTheFileStore()
+    {
+        $container = $this->buildContainer($this->config(['editors' => ['session' => [
+            'store' => 'file',
+            'lock' => ['timeout' => 5.0],
+        ]]]));
+
+        $this->assertSame('mcp.server.editors.session.lock', (string) $this->callsNamed($container, 'setSessionLock', 'editors')[0][1][0]);
+
+        $definition = $container->getDefinition('mcp.server.editors.session.lock');
+        $this->assertSame(FileSessionLock::class, $definition->getClass());
+        $this->assertSame('%kernel.cache_dir%/mcp-sessions/editors', $definition->getArgument(0));
+        $this->assertSame(5.0, $definition->getArgument(1));
+    }
+
+    public function testSessionLockUsesALockFactoryForASharedStore()
+    {
+        $container = $this->buildContainer($this->config(['editors' => ['session' => [
+            'store' => 'cache',
+            'lock' => ['factory' => 'lock.factory'],
+        ]]]));
+
+        $definition = $container->getDefinition('mcp.server.editors.session.lock');
+        $this->assertSame(SymfonyLockSessionLock::class, $definition->getClass());
+        $this->assertSame('lock.factory', (string) $definition->getArgument(0));
+        $this->assertSame(30.0, $definition->getArgument(1));
+        $this->assertSame(300.0, $definition->getArgument(2));
+        $this->assertSame('mcp-editors-session-', $definition->getArgument(3));
+        $this->assertSame('logger', (string) $definition->getArgument(4));
+        $this->assertSame([['channel' => 'mcp']], $definition->getTag('monolog.logger'));
+    }
+
+    public function testSessionLockFollowsTheSessionPrefixAndTtl()
+    {
+        $container = $this->buildContainer($this->config(['editors' => ['session' => [
+            'store' => 'framework',
+            'prefix' => 'acme-mcp-',
+            'lock' => ['factory' => 'lock.factory', 'ttl' => 900.0],
+        ]]]));
+
+        $definition = $container->getDefinition('mcp.server.editors.session.lock');
+        $this->assertSame(900.0, $definition->getArgument(2));
+        $this->assertSame('acme-mcp-session-', $definition->getArgument(3));
+    }
+
+    public function testSessionLockFollowsACustomFileStoreDirectory()
+    {
+        $container = $this->buildContainer($this->config(['editors' => ['session' => [
+            'store' => 'file',
+            'directory' => '/var/mcp/sessions',
+            'lock' => true,
+        ]]]));
+
+        $this->assertSame('/var/mcp/sessions', $container->getDefinition('mcp.server.editors.session.store')->getArgument(0));
+        $this->assertSame('/var/mcp/sessions', $container->getDefinition('mcp.server.editors.session.lock')->getArgument(0));
+    }
+
+    public function testSessionLockUsesTheFactoryForTheFileStore()
+    {
+        $container = $this->buildContainer($this->config(['editors' => ['session' => [
+            'store' => 'file',
+            'lock' => ['factory' => 'lock.factory'],
+        ]]]));
+
+        $this->assertSame(SymfonyLockSessionLock::class, $container->getDefinition('mcp.server.editors.session.lock')->getClass());
+    }
+
+    public function testSessionLockWithoutFactoryIsRejectedForASharedStore()
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('any other store needs a LockFactory service');
+
+        $this->buildContainer($this->config(['default' => ['session' => ['store' => 'cache', 'lock' => true]]]));
+    }
+
+    public function testNoneStoreLeavesTheServerWithoutSessions()
+    {
+        $container = $this->buildContainer($this->config(['default' => ['session' => ['store' => 'none']]]));
+
+        $this->assertSame([], $this->callsNamed($container, 'setSession'));
+        $this->assertFalse($container->hasDefinition('mcp.server.default.session.store'));
+    }
+
+    public function testServersWithoutSessionsDoNotShareStorage()
+    {
+        $container = $this->buildContainer($this->config([
+            'public' => ['http' => ['path' => '/mcp'], 'session' => ['store' => 'none']],
+            'editors' => ['http' => ['path' => '/mcp/editors'], 'session' => ['store' => 'none']],
+        ]));
+
+        $this->assertTrue($container->hasDefinition('mcp.server.public.controller'));
+        $this->assertTrue($container->hasDefinition('mcp.server.editors.controller'));
+    }
+
+    public function testSessionLockIsRejectedWithoutSessions()
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('The session lock has no effect when "session.store" is "none".');
+
+        $this->buildContainer($this->config(['default' => ['session' => ['store' => 'none', 'lock' => true]]]));
+    }
+
+    public function testControllerReceivesTheTokenStorageWhenSecurityIsInstalled()
+    {
+        $container = $this->buildContainer($this->config(['default' => []]));
+
+        $tokenStorage = $container->getDefinition('mcp.server.default.controller')->getArgument(8);
+        $this->assertInstanceOf(Reference::class, $tokenStorage);
+        $this->assertSame('security.token_storage', (string) $tokenStorage);
+        $this->assertSame(ContainerBuilder::NULL_ON_INVALID_REFERENCE, $tokenStorage->getInvalidBehavior());
     }
 
     public function testNoDiscoveryMethodCallOnBuilder()

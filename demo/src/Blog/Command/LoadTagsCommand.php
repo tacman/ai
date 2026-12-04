@@ -11,8 +11,8 @@
 
 namespace App\Blog\Command;
 
-use Symfony\AI\Platform\Bridge\TypeSafe\Evaluation;
-use Symfony\AI\Platform\Bridge\TypeSafe\Question\NoulQuestion;
+use Symfony\AI\Platform\Bridge\Decision\Evaluation;
+use Symfony\AI\Platform\Bridge\Decision\Question\NoulQuestion;
 use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Store\Document\Loader\RssFeedLoader;
 use Symfony\Component\Console\Attribute\AsCommand;

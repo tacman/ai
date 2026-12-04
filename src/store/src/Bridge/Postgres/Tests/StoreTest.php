@@ -12,13 +12,15 @@
 namespace Symfony\AI\Store\Bridge\Postgres\Tests;
 
 use Doctrine\DBAL\Connection;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Vector\Vector;
-use Symfony\AI\Store\Bridge\Postgres\Distance;
+use Symfony\AI\Store\Bridge\Postgres\Metric;
 use Symfony\AI\Store\Bridge\Postgres\Store;
 use Symfony\AI\Store\Bridge\Postgres\StoreFactory;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\RuntimeException;
 use Symfony\AI\Store\Query\HybridQuery;
 use Symfony\AI\Store\Query\TextQuery;
@@ -171,7 +173,7 @@ final class StoreTest extends TestCase
         $pdo = $this->createMock(\PDO::class);
         $statement = $this->createMock(\PDOStatement::class);
 
-        $store = new Store($pdo, 'embeddings_table', 'embedding', Distance::Cosine);
+        $store = new Store($pdo, 'embeddings_table', 'embedding', Metric::Cosine);
 
         $expectedQuery = 'SELECT id, "embedding" AS embedding, metadata, ("embedding" <=> :embedding) AS score
              FROM "embeddings_table"
@@ -273,7 +275,7 @@ final class StoreTest extends TestCase
         $pdo = $this->createMock(\PDO::class);
         $statement = $this->createMock(\PDOStatement::class);
 
-        $store = new Store($pdo, 'embeddings_table', 'embedding', Distance::Cosine);
+        $store = new Store($pdo, 'embeddings_table', 'embedding', Metric::Cosine);
 
         $expectedQuery = 'SELECT id, "embedding" AS embedding, metadata, ("embedding" <=> :embedding) AS score
              FROM "embeddings_table"
@@ -436,11 +438,11 @@ final class StoreTest extends TestCase
         $store->drop();
     }
 
-    public function testInitializeWithCustomVectorSize()
+    public function testInitializeWithCustomDimensions()
     {
         $pdo = $this->createMock(\PDO::class);
 
-        $store = new Store($pdo, 'embeddings_table', 'embedding');
+        $store = new Store($pdo, 'embeddings_table', 'embedding', dimensions: 768);
 
         $pdo->expects($this->exactly(3))
             ->method('exec')
@@ -455,6 +457,82 @@ final class StoreTest extends TestCase
 
                 return 0;
             });
+
+        $store->setup();
+    }
+
+    /**
+     * @param array{vectorType?: string, indexMethod?: string, indexOpclass?: string} $arguments
+     */
+    #[DataProvider('provideIndexes')]
+    public function testSetupCreatesIndexMatchingTheMetric(Metric $metric, array $arguments, string $expectedIndex)
+    {
+        $pdo = $this->createMock(\PDO::class);
+
+        $statements = [];
+        $pdo->expects($this->exactly(3))
+            ->method('exec')
+            ->willReturnCallback(static function (string $sql) use (&$statements): int {
+                $statements[] = $sql;
+
+                return 0;
+            });
+
+        $store = new Store($pdo, 'embeddings_table', 'embedding', $metric, ...$arguments);
+        $store->setup();
+
+        $this->assertSame($expectedIndex, $statements[2]);
+    }
+
+    /**
+     * @return iterable<string, array{Metric, array{vectorType?: string, indexMethod?: string, indexOpclass?: string}, string}>
+     */
+    public static function provideIndexes(): iterable
+    {
+        yield 'cosine' => [Metric::Cosine, [], 'CREATE INDEX IF NOT EXISTS "embeddings_table_embedding_idx" ON "embeddings_table" USING hnsw ("embedding" vector_cosine_ops)'];
+        yield 'inner product' => [Metric::InnerProduct, [], 'CREATE INDEX IF NOT EXISTS "embeddings_table_embedding_idx" ON "embeddings_table" USING hnsw ("embedding" vector_ip_ops)'];
+        yield 'l1' => [Metric::L1, [], 'CREATE INDEX IF NOT EXISTS "embeddings_table_embedding_idx" ON "embeddings_table" USING hnsw ("embedding" vector_l1_ops)'];
+        yield 'l2' => [Metric::L2, [], 'CREATE INDEX IF NOT EXISTS "embeddings_table_embedding_idx" ON "embeddings_table" USING hnsw ("embedding" vector_l2_ops)'];
+        yield 'halfvec' => [Metric::Cosine, ['vectorType' => 'halfvec'], 'CREATE INDEX IF NOT EXISTS "embeddings_table_embedding_idx" ON "embeddings_table" USING hnsw ("embedding" halfvec_cosine_ops)'];
+        yield 'ivfflat' => [Metric::InnerProduct, ['indexMethod' => 'ivfflat'], 'CREATE INDEX IF NOT EXISTS "embeddings_table_embedding_idx" ON "embeddings_table" USING ivfflat ("embedding" vector_ip_ops)'];
+        yield 'explicit index' => [Metric::L2, ['indexMethod' => 'ivfflat', 'indexOpclass' => 'vector_cosine_ops'], 'CREATE INDEX IF NOT EXISTS "embeddings_table_embedding_idx" ON "embeddings_table" USING ivfflat ("embedding" vector_cosine_ops)'];
+    }
+
+    public function testSetupRejectsUnsupportedVectorType()
+    {
+        $pdo = $this->createMock(\PDO::class);
+        $pdo->expects($this->never())->method('exec');
+
+        $store = new Store($pdo, 'embeddings_table', vectorType: 'bit');
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The "bit" vector type is not supported, use "vector" or "halfvec".');
+
+        $store->setup();
+    }
+
+    public function testSetupRejectsIvfflatIndexForL1Distance()
+    {
+        $pdo = $this->createMock(\PDO::class);
+        $pdo->expects($this->never())->method('exec');
+
+        $store = new Store($pdo, 'embeddings_table', 'embedding', Metric::L1, indexMethod: 'ivfflat');
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The "ivfflat" index method does not support the L1 distance, use "hnsw".');
+
+        $store->setup();
+    }
+
+    public function testSetupRejectsOptions()
+    {
+        $pdo = $this->createMock(\PDO::class);
+        $pdo->expects($this->never())->method('exec');
+
+        $store = new Store($pdo, 'embeddings_table');
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('No supported options.');
 
         $store->setup(['vector_size' => 768]);
     }
@@ -830,9 +908,8 @@ final class StoreTest extends TestCase
 
         $expectedQuery = "SELECT id, \"embedding\" AS embedding, metadata,
                    ((:semantic_ratio * (1 - (\"embedding\" <-> :embedding))) +
-                    (:keyword_ratio * ts_rank(to_tsvector('english', metadata->>'_text'), (plainto_tsquery('english', :search_text_0))))) AS score
+                    (:keyword_ratio * ts_rank(to_tsvector('english', COALESCE(metadata->>'_text', '')), (plainto_tsquery('english', :search_text_0))))) AS score
             FROM \"embeddings_table\"
-            WHERE to_tsvector('english', metadata->>'_text') @@ (plainto_tsquery('english', :search_text_0))
             ORDER BY score DESC
             LIMIT 5";
 
@@ -857,6 +934,122 @@ final class StoreTest extends TestCase
             ->willReturn([]);
 
         $results = iterator_to_array($store->query(new HybridQuery(new Vector([0.1, 0.2, 0.3]), 'test query', 0.7)));
+
+        $this->assertCount(0, $results);
+    }
+
+    public function testQueryWithKeywordOnlyHybridQueryKeepsMatchingDocumentsOnly()
+    {
+        $pdo = $this->createMock(\PDO::class);
+        $statement = $this->createMock(\PDOStatement::class);
+
+        $store = new Store($pdo, 'embeddings_table', 'embedding');
+
+        $expectedQuery = "SELECT id, \"embedding\" AS embedding, metadata,
+                   ((:semantic_ratio * (1 - (\"embedding\" <-> :embedding))) +
+                    (:keyword_ratio * ts_rank(to_tsvector('english', COALESCE(metadata->>'_text', '')), (plainto_tsquery('english', :search_text_0))))) AS score
+            FROM \"embeddings_table\"
+            WHERE to_tsvector('english', COALESCE(metadata->>'_text', '')) @@ (plainto_tsquery('english', :search_text_0))
+            ORDER BY score DESC
+            LIMIT 5";
+
+        $pdo->expects($this->once())
+            ->method('prepare')
+            ->with($this->callback(function ($sql) use ($expectedQuery) {
+                $this->assertSame($this->normalizeQuery($expectedQuery), $this->normalizeQuery($sql));
+
+                return true;
+            }))
+            ->willReturn($statement);
+
+        $statement->expects($this->exactly(4))
+            ->method('bindValue');
+
+        $statement->expects($this->once())
+            ->method('execute');
+
+        $statement->expects($this->once())
+            ->method('fetchAll')
+            ->with(\PDO::FETCH_ASSOC)
+            ->willReturn([]);
+
+        $results = iterator_to_array($store->query(new HybridQuery(new Vector([0.1, 0.2, 0.3]), 'test query', 0.0)));
+
+        $this->assertCount(0, $results);
+    }
+
+    public function testQueryWithHybridQueryWhereAndParams()
+    {
+        $pdo = $this->createMock(\PDO::class);
+        $statement = $this->createMock(\PDOStatement::class);
+
+        $store = new Store($pdo, 'embeddings_table', 'embedding');
+
+        $expectedQuery = "SELECT id, \"embedding\" AS embedding, metadata,
+                   ((:semantic_ratio * (1 - (\"embedding\" <-> :embedding))) +
+                    (:keyword_ratio * ts_rank(to_tsvector('english', COALESCE(metadata->>'_text', '')), (plainto_tsquery('english', :search_text_0))))) AS score
+            FROM \"embeddings_table\"
+            WHERE ((metadata->>'occurred_at')::bigint >= :after_ts AND (metadata->>'occurred_at')::bigint < :before_ts)
+            ORDER BY score DESC
+            LIMIT 5";
+
+        $pdo->expects($this->once())
+            ->method('prepare')
+            ->with($this->callback(function ($sql) use ($expectedQuery) {
+                $this->assertSame($this->normalizeQuery($expectedQuery), $this->normalizeQuery($sql));
+
+                return true;
+            }))
+            ->willReturn($statement);
+
+        $statement->expects($this->exactly(6))
+            ->method('bindValue')
+            ->willReturnCallback(function (string $param, mixed $value): bool {
+                static $callCount = 0;
+                ++$callCount;
+
+                switch ($callCount) {
+                    case 1:
+                        $this->assertSame([':embedding', '[0.1,0.2,0.3]'], [$param, $value]);
+                        break;
+                    case 2:
+                        $this->assertSame([':semantic_ratio', 0.7], [$param, $value]);
+                        break;
+                    case 3:
+                        $this->assertSame(':keyword_ratio', $param);
+                        $this->assertEqualsWithDelta(0.3, $value, 1e-12);
+                        break;
+                    case 4:
+                        $this->assertSame([':search_text_0', 'test query'], [$param, $value]);
+                        break;
+                    case 5:
+                        $this->assertSame([':after_ts', 1], [$param, $value]);
+                        break;
+                    case 6:
+                        $this->assertSame([':before_ts', 2], [$param, $value]);
+                        break;
+                    default:
+                        $this->fail('Unexpected bindValue call');
+                }
+
+                return true;
+            });
+
+        $statement->expects($this->once())
+            ->method('execute');
+
+        $statement->expects($this->once())
+            ->method('fetchAll')
+            ->with(\PDO::FETCH_ASSOC)
+            ->willReturn([]);
+
+        $results = iterator_to_array($store->query(new HybridQuery(new Vector([0.1, 0.2, 0.3]), 'test query', 0.7), [
+            'where' => "(metadata->>'occurred_at')::bigint >= :after_ts AND (metadata->>'occurred_at')::bigint < :before_ts",
+            'params' => [
+                'after_ts' => 1,
+                'before_ts' => 2,
+            ],
+        ]));
 
         $this->assertCount(0, $results);
     }
@@ -903,6 +1096,24 @@ final class StoreTest extends TestCase
             ->willReturn('42');
 
         $this->assertSame(42, $store->count());
+    }
+
+    public function testConnectsToTheDsnOnTheFirstQuery()
+    {
+        $store = new Store('missing-driver:dbname=test', 'embeddings_table');
+
+        $this->expectException(\PDOException::class);
+        $this->expectExceptionMessage('could not find driver');
+
+        $store->count();
+    }
+
+    public function testRejectsConnectionOptionsWithAPdoInstance()
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The connection options can only be used with a DSN, not with a PDO instance.');
+
+        new Store(new \PDO('sqlite::memory:'), 'embeddings_table', 'embedding', Metric::L2, 'english', 1536, 'vector', 'hnsw', null, ['db_username' => 'postgres']);
     }
 
     private function normalizeQuery(string $query): string

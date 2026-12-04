@@ -11,6 +11,7 @@
 
 namespace Symfony\AI\Store\Bridge\Weaviate;
 
+use Composer\InstalledVersions;
 use Symfony\AI\Platform\Vector\NullVector;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Document\Metadata;
@@ -57,12 +58,14 @@ final class Store implements ManagedStoreInterface, StoreInterface
             $documents = [$documents];
         }
 
-        $this->request('POST', 'v1/batch/objects', [
+        $result = $this->request('POST', 'v1/batch/objects', [
             'fields' => [
                 'ALL',
             ],
             'objects' => array_map($this->convertToIndexableArray(...), $documents),
         ]);
+
+        $this->assertBatchSucceeded($result);
     }
 
     public function remove(string|array $ids, array $options = []): void
@@ -124,6 +127,9 @@ final class Store implements ManagedStoreInterface, StoreInterface
         return VectorQuery::class === $queryClass;
     }
 
+    /**
+     * @param array{limit?: positive-int} $options
+     */
     public function query(QueryInterface $query, array $options = []): iterable
     {
         if (!$query instanceof VectorQuery) {
@@ -137,14 +143,14 @@ final class Store implements ManagedStoreInterface, StoreInterface
                     %s (
                         nearVector: {
                             vector: [%s]
-                        }
+                        }%s
                     ) {
                         uuid,
                         vector,
                         _metadata
                     }
                 }
-            }', $this->collection, implode(', ', $vector->getData())),
+            }', $this->collection, implode(', ', $vector->getData()), isset($options['limit']) ? \sprintf(', limit: %d', $options['limit']) : ''),
         ]);
 
         foreach ($results['data']['Get'][$this->collection] as $item) {
@@ -181,17 +187,45 @@ final class Store implements ManagedStoreInterface, StoreInterface
      */
     private function request(string $method, string $endpoint, array $payload): array
     {
+        $options = [
+            'headers' => ['X-Weaviate-Client-Integration' => 'symfony-ai/'.self::resolveVersion()],
+        ];
+
         if ([] !== $payload) {
-            $finalPayload['json'] = $payload;
+            $options['json'] = $payload;
         }
 
-        $response = $this->httpClient->request($method, $endpoint, $finalPayload ?? []);
+        $response = $this->httpClient->request($method, $endpoint, $options);
 
         if (200 === $response->getStatusCode() && '' === $response->getContent(false)) {
             return [];
         }
 
         return $response->toArray();
+    }
+
+    /**
+     * A batch request is answered with 200 even when individual objects failed.
+     *
+     * @param array<mixed> $result
+     */
+    private function assertBatchSucceeded(array $result): void
+    {
+        $failures = array_values(array_filter($result, static fn (mixed $object): bool => \is_array($object) && 'FAILED' === ($object['result']['status'] ?? null)));
+
+        if ([] === $failures) {
+            return;
+        }
+
+        $message = \sprintf('Failed to add %d of %d object(s) to the "%s" collection', \count($failures), \count($result), $this->collection);
+
+        $id = $failures[0]['id'] ?? null;
+        $error = $failures[0]['result']['errors']['error'][0]['message'] ?? null;
+        if (\is_string($error)) {
+            $message .= \sprintf(', first error for object "%s": %s', \is_string($id) ? $id : '', $error);
+        }
+
+        throw new RuntimeException($message.'.');
     }
 
     /**
@@ -223,6 +257,15 @@ final class Store implements ManagedStoreInterface, StoreInterface
             : new Vector($data['vector']);
 
         return new VectorDocument($id, $vector, new Metadata(json_decode($data['_metadata'], true)));
+    }
+
+    private static function resolveVersion(): string
+    {
+        if (!class_exists(InstalledVersions::class) || !InstalledVersions::isInstalled('symfony/ai-weaviate-store')) {
+            return 'unknown';
+        }
+
+        return ltrim(InstalledVersions::getPrettyVersion('symfony/ai-weaviate-store') ?? 'unknown', 'v');
     }
 
     private function collectionExists(): bool

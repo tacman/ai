@@ -51,7 +51,7 @@ final class OllamaClient implements ModelClientInterface
 
     public function supports(Model $model): bool
     {
-        return $model instanceof Ollama;
+        return $model instanceof Ollama && !$model instanceof Decision && !$model instanceof TextToSpeech;
     }
 
     public function request(Model $model, array|string $payload, array $options = []): RawHttpResult
@@ -123,6 +123,10 @@ final class OllamaClient implements ModelClientInterface
         }
 
         foreach ($options as $key => $value) {
+            if ('options' === $key) {
+                continue;
+            }
+
             if (\in_array($key, $topLevelKeys, true)) {
                 $topLevelOptions[$key] = $value;
             } else {

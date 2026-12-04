@@ -22,17 +22,30 @@ use Symfony\Component\Finder\Finder;
  */
 final class PathValidator
 {
+    public const DEFAULT_DENIED_EXTENSIONS = ['php', 'php3', 'php4', 'php5', 'php7', 'php8', 'phps', 'pht', 'phtml', 'phar', 'sh', 'exe', 'bat'];
+    public const DEFAULT_DENIED_PATTERNS = ['.*', '*.env*'];
+
+    private readonly string $basePath;
+
     /**
      * @param list<string> $allowedExtensions Extensions that are allowed (e.g., ['txt', 'md']). Empty means all allowed.
      * @param list<string> $deniedExtensions  Extensions that are denied (e.g., ['php', 'exe']).
      * @param list<string> $deniedPatterns    Glob patterns for files to deny (e.g., ['.*', '*.env*', '.git/*']), matched against the base-relative path and each of its ancestor directories.
      */
     public function __construct(
-        private readonly string $basePath,
+        string $basePath,
         private readonly array $allowedExtensions = [],
-        private readonly array $deniedExtensions = ['php', 'phar', 'sh', 'exe', 'bat'],
-        private readonly array $deniedPatterns = ['.*', '*.env*'],
+        private readonly array $deniedExtensions = self::DEFAULT_DENIED_EXTENSIONS,
+        private readonly array $deniedPatterns = self::DEFAULT_DENIED_PATTERNS,
     ) {
+        $workingDirectory = getcwd();
+
+        // Anchor a relative base path, as the tool itself can move the working directory
+        if (Path::isRelative($basePath) && false !== $workingDirectory) {
+            $basePath = Path::makeAbsolute($basePath, $workingDirectory);
+        }
+
+        $this->basePath = $basePath;
     }
 
     /**
@@ -44,7 +57,7 @@ final class PathValidator
     {
         $resolvedPath = $this->resolvePath($path, $mustExist);
 
-        $this->assertWithinBasePath($resolvedPath);
+        $this->assertWithinBasePath($path, $resolvedPath);
         $this->assertExtensionAllowed($resolvedPath);
         $this->assertNotDeniedPattern($resolvedPath);
 
@@ -60,14 +73,14 @@ final class PathValidator
     {
         $resolvedPath = $this->resolvePath($path, $mustExist);
 
-        $this->assertWithinBasePath($resolvedPath);
+        $this->assertWithinBasePath($path, $resolvedPath);
         $this->assertNotDeniedPattern($resolvedPath);
 
         return $resolvedPath;
     }
 
     /**
-     * Validates that no path inside an already validated directory matches a denied pattern, also when relocated to an already validated destination.
+     * Validates that no path inside an already validated directory matches a denied pattern or extension, also when relocated to an already validated destination.
      *
      * @throws PathSecurityException If a contained path violates security constraints
      */
@@ -91,6 +104,10 @@ final class PathValidator
         // Ancestors are visited by the finder as well, so each entry only needs its own name and path checked
         foreach ($finder as $item) {
             $relativePathname = str_replace(\DIRECTORY_SEPARATOR, '/', $item->getRelativePathname());
+
+            if ($item->isFile()) {
+                $this->assertExtensionAllowed($item->getFilename());
+            }
 
             foreach ($prefixes as $prefix) {
                 $relativePath = ltrim($prefix.'/'.$relativePathname, '/');
@@ -140,12 +157,12 @@ final class PathValidator
         return $realParent.'/'.$basename;
     }
 
-    private function assertWithinBasePath(string $resolvedPath): void
+    private function assertWithinBasePath(string $path, string $resolvedPath): void
     {
         $realBasePath = realpath($this->basePath);
 
         if (false === $realBasePath) {
-            throw new PathSecurityException(\sprintf('Base path "%s" does not exist.', $this->basePath));
+            throw new PathSecurityException('The base path of the filesystem does not exist.');
         }
 
         $base = $realBasePath;
@@ -163,7 +180,7 @@ final class PathValidator
         $base = rtrim($base, '/');
 
         if ($candidate !== $base && !str_starts_with($candidate, $base.'/')) {
-            throw new PathSecurityException(\sprintf('Path "%s" is outside the allowed base path.', $resolvedPath));
+            throw new PathSecurityException(\sprintf('Path "%s" is outside the allowed base path.', $path));
         }
     }
 
@@ -217,7 +234,7 @@ final class PathValidator
         $basePath = realpath($this->basePath);
 
         if (false === $basePath) {
-            throw new PathSecurityException(\sprintf('Base path "%s" does not exist.', $this->basePath));
+            throw new PathSecurityException('The base path of the filesystem does not exist.');
         }
 
         return Path::makeRelative($path, $basePath);

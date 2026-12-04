@@ -16,6 +16,7 @@ use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Bridge\OpenSearch\Store;
 use Symfony\AI\Store\Document\VectorDocument;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
+use Symfony\AI\Store\Exception\RuntimeException;
 use Symfony\AI\Store\Query\HybridQuery;
 use Symfony\AI\Store\Query\TextQuery;
 use Symfony\AI\Store\Query\VectorQuery;
@@ -61,29 +62,39 @@ final class StoreTest extends TestCase
         $this->assertSame(2, $httpClient->getRequestsCount());
     }
 
-    public function testStoreCanSetupWithExtraOptions()
+    public function testStoreCanSetupWithCustomConfiguration()
     {
+        $createResponse = new JsonMockResponse([
+            'settings' => [],
+            'mappings' => [],
+            'aliases' => [],
+        ], [
+            'http_code' => 200,
+        ]);
         $httpClient = new MockHttpClient([
             new JsonMockResponse('', [
                 'http_code' => 400,
             ]),
-            new JsonMockResponse([
-                'settings' => [],
-                'mappings' => [],
-                'aliases' => [],
-            ], [
-                'http_code' => 200,
-            ]),
+            $createResponse,
         ]);
+
+        $store = new Store($httpClient, 'foo', dimensions: 768, metric: 'l1');
+        $store->setup();
+
+        $this->assertSame(2, $httpClient->getRequestsCount());
+        $this->assertSame('{"settings":{"index.knn":true},"mappings":{"properties":{"_vectors":{"type":"knn_vector","dimension":768,"space_type":"l1"}}}}', $createResponse->getRequestOptions()['body']);
+    }
+
+    public function testStoreSetupRejectsOptions()
+    {
+        $httpClient = new MockHttpClient();
 
         $store = new Store($httpClient, 'foo');
 
-        $store->setup([
-            'dimensions' => 768,
-            'space_type' => 'l1',
-        ]);
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('No supported options.');
 
-        $this->assertSame(2, $httpClient->getRequestsCount());
+        $store->setup(['dimensions' => 768]);
     }
 
     public function testStoreCannotDropOnUndefinedIndex()
@@ -150,6 +161,123 @@ final class StoreTest extends TestCase
         $store->add([new VectorDocument(Uuid::v7(), new Vector([0.1, 0.2, 0.3]))]);
 
         $this->assertSame(1, $httpClient->getRequestsCount());
+    }
+
+    public function testStoreThrowsExceptionWhenBulkIndexingFails()
+    {
+        $httpClient = new MockHttpClient([
+            new JsonMockResponse([
+                'took' => 3,
+                'errors' => true,
+                'items' => [
+                    [
+                        'index' => [
+                            '_index' => 'foo',
+                            '_id' => 'a',
+                            '_version' => 1,
+                            'result' => 'created',
+                            'status' => 201,
+                        ],
+                    ],
+                    [
+                        'index' => [
+                            '_index' => 'foo',
+                            '_id' => 'b',
+                            'status' => 400,
+                            'error' => [
+                                'type' => 'mapper_parsing_exception',
+                                'reason' => 'failed to parse field [_vectors] of type [knn_vector] in document with id \'b\'. Preview of field\'s value: \'null\'',
+                                'caused_by' => [
+                                    'type' => 'illegal_argument_exception',
+                                    'reason' => 'Vector dimension mismatch. Expected: 3, Given: 2',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ], [
+                'http_code' => 200,
+            ]),
+        ]);
+
+        $store = new Store($httpClient, 'foo');
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Failed to process 1 of 2 bulk operation(s) on the "foo" index, first error for document "b": [mapper_parsing_exception] failed to parse field [_vectors] of type [knn_vector] in document with id \'b\'. Preview of field\'s value: \'null\' (caused by [illegal_argument_exception] Vector dimension mismatch. Expected: 3, Given: 2)');
+
+        $store->add([
+            new VectorDocument('a', new Vector([0.1, 0.2, 0.3])),
+            new VectorDocument('b', new Vector([0.1, 0.2])),
+        ]);
+    }
+
+    public function testStoreCanRemove()
+    {
+        $httpClient = new MockHttpClient([
+            new JsonMockResponse([
+                'took' => 2,
+                'errors' => false,
+                'items' => [
+                    [
+                        'delete' => [
+                            '_index' => 'foo',
+                            '_id' => 'a',
+                            '_version' => 2,
+                            'result' => 'deleted',
+                            'status' => 200,
+                        ],
+                    ],
+                    [
+                        'delete' => [
+                            '_index' => 'foo',
+                            '_id' => 'b',
+                            '_version' => 1,
+                            'result' => 'not_found',
+                            'status' => 404,
+                        ],
+                    ],
+                ],
+            ], [
+                'http_code' => 200,
+            ]),
+        ]);
+
+        $store = new Store($httpClient, 'foo');
+        $store->remove(['a', 'b']);
+
+        $this->assertSame(1, $httpClient->getRequestsCount());
+    }
+
+    public function testStoreThrowsExceptionWhenBulkRemovalFails()
+    {
+        $httpClient = new MockHttpClient([
+            new JsonMockResponse([
+                'took' => 2,
+                'errors' => true,
+                'items' => [
+                    [
+                        'delete' => [
+                            '_index' => 'foo',
+                            '_id' => 'a',
+                            'status' => 403,
+                            'error' => [
+                                'type' => 'cluster_block_exception',
+                                'reason' => 'index [foo] blocked by: [FORBIDDEN/8/index write (api)];',
+                            ],
+                        ],
+                    ],
+                ],
+            ], [
+                'http_code' => 200,
+            ]),
+        ]);
+
+        $store = new Store($httpClient, 'foo');
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Failed to process 1 of 1 bulk operation(s) on the "foo" index, first error for document "a": [cluster_block_exception] index [foo] blocked by: [FORBIDDEN/8/index write (api)];');
+
+        $store->remove('a');
     }
 
     public function testStoreCanQuery()
@@ -266,5 +394,29 @@ final class StoreTest extends TestCase
 
         $this->assertSame(42, $store->count());
         $this->assertSame(1, $httpClient->getRequestsCount());
+    }
+
+    public function testQueryReturnsAsManyHitsAsTheLimit()
+    {
+        $response = new JsonMockResponse(['hits' => ['hits' => []]]);
+        $store = new Store(new MockHttpClient($response), 'foo');
+
+        iterator_to_array($store->query(new VectorQuery(new Vector([0.1, 0.2, 0.3])), ['limit' => 20]));
+
+        $body = json_decode($response->getRequestOptions()['body'], true);
+        $this->assertSame(20, $body['size']);
+        $this->assertSame(20, $body['query']['knn']['_vectors']['k']);
+    }
+
+    public function testQuerySearchesMoreNeighborsThanTheLimit()
+    {
+        $response = new JsonMockResponse(['hits' => ['hits' => []]]);
+        $store = new Store(new MockHttpClient($response), 'foo');
+
+        iterator_to_array($store->query(new VectorQuery(new Vector([0.1, 0.2, 0.3])), ['limit' => 20, 'k' => 50]));
+
+        $body = json_decode($response->getRequestOptions()['body'], true);
+        $this->assertSame(20, $body['size']);
+        $this->assertSame(50, $body['query']['knn']['_vectors']['k']);
     }
 }
