@@ -1,0 +1,35 @@
+<section class="chat" {{ attributes }}>
+    {{ include('_chat_header.html.twig', {demo: demos.jev, reset: false}) }}
+    <div class="jev-content">
+        <form {{ live_action('classify:prevent') }}>
+            <label for="jev-text">Text to classify</label>
+            <textarea id="jev-text" class="form-control" rows="4" data-model="norender|text"
+                      maxlength="{{ constant('App\\Jev\\TwigComponent::MAX_LENGTH') }}" required>{{ text }}</textarea>
+            <button class="button button-primary" type="submit" data-loading="action(classify)|addAttribute(disabled)">
+                <span data-loading="action(classify)|hide">Classify text</span>
+                <span data-loading="action(classify)|show">Classifying…</span>
+            </button>
+        </form>
+        {% if error %}
+            <p role="alert">{{ error }}</p>
+        {% endif %}
+        {% if scores %}
+            <section aria-label="Classification scores" aria-live="polite">
+                <h2>Classification scores</h2>
+                <blockquote>{{ evaluatedText }}</blockquote>
+                <ul class="jev-scores">
+                    {% for label, score in scores %}
+                        {% set percent = (100 * score)|number_format(1, '.', '') %}
+                        <li>
+                            <span>{{ label|replace({'_': ' '})|capitalize }}</span>
+                            <meter min="0" max="1" value="{{ score }}" aria-hidden="true"></meter>
+                            <span>{{ percent }}%</span>
+                        </li>
+                    {% endfor %}
+                </ul>
+                <p>Each percentage is the probability that the label applies. Several labels can fit the same text.</p>
+            </section>
+        {% endif %}
+        <a href="{{ path('blog_tags') }}">Explore saved Symfony blog classifications</a>
+    </div>
+</section>

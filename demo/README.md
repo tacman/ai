@@ -276,7 +276,7 @@ Add a class with a public method carrying `#[MateTool]` under `mate/src/`, then 
 `composer dump-autoload` and verify with `vendor/bin/mate tools:list`. See the
 [AI Mate documentation](https://symfony.com/doc/current/ai/components/mate.html) for detailed guides.
 
-## TypeSafe / Jev blog tagging (experimental branch)
+## TypeSafe / Jev classification (experimental branch)
 
 The `tac` branch contains a non-chat classification example. To clone this implementation:
 
@@ -294,6 +294,11 @@ Create a TypeSafe API key from [TypeSafe](https://typesafe.ai/) and add it to
 TYPESAFE_API_KEY=your-typesafe-api-key
 ```
 
+Open `/jev`, edit the sample message, and select **Classify text**. Jev scores five labels
+in one request and displays them in descending order. This demo works without a database.
+
+### Saved Symfony blog classifications
+
 Use the PostgreSQL connection from Docker Compose, or configure `DATABASE_URL`
 for your own PostgreSQL instance. From `ai/demo`, load and classify one article:
 
@@ -304,7 +309,7 @@ symfony console app:blog:load-tags --limit=10
 symfony serve -d
 ```
 
-Open `/blog-tags`, or select **Blog Tags** on the homepage. The loader creates
+Open `/blog-tags`, or follow **Explore saved Symfony blog classifications** from the Jev demo. The loader creates
 its article table automatically and upserts by article URL. Re-running it makes
 new paid evaluations and replaces saved results for those URLs. The RSS feed is
 limited to recent entries; `--limit` does not crawl historical archive pages.
