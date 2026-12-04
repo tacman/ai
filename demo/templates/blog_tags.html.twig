@@ -4,9 +4,9 @@
 {% block body_class 'chat-page blog-tags' %}
 
 {% block content %}
-    <div class="chat-page-content" style="--demo-gradient: {{ demos.blog_tags.gradient }}">
+    <div class="chat-page-content" style="--demo-gradient: {{ demos.jev.gradient }}">
         <section class="chat">
-            {{ include('_chat_header.html.twig', {demo: demos.blog_tags, reset: false}) }}
+            {{ include('_chat_header.html.twig', {demo: demos.jev|merge({name: 'Symfony Blog Tags', description: 'Explore saved article classifications.', source: 'src/BlogTags/TwigComponent.php', line: 22}), reset: false}) }}
             {{ component('blog_tags') }}
         </section>
     </div>
