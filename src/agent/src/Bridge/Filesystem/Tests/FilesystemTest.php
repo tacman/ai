@@ -11,10 +11,15 @@
 
 namespace Symfony\AI\Agent\Bridge\Filesystem\Tests;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Bridge\Filesystem\Exception\OperationNotPermittedException;
 use Symfony\AI\Agent\Bridge\Filesystem\Exception\PathSecurityException;
 use Symfony\AI\Agent\Bridge\Filesystem\Filesystem;
+use Symfony\AI\Agent\Bridge\Filesystem\Tests\Fixtures\StatTrackingStreamWrapper;
+use Symfony\AI\Agent\Toolbox\FaultTolerantToolbox;
+use Symfony\AI\Agent\Toolbox\Toolbox;
+use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\Component\Filesystem\Filesystem as SymfonyFilesystem;
 
 class FilesystemTest extends TestCase
@@ -175,6 +180,57 @@ class FilesystemTest extends TestCase
         $filesystem->move('sample.txt', 'moved.txt');
     }
 
+    public function testMoveValidatesPathBeforeCheckingItsType()
+    {
+        StatTrackingStreamWrapper::$statCalls = 0;
+        $this->assertTrue(stream_wrapper_register('filesystem-test', StatTrackingStreamWrapper::class));
+
+        try {
+            $this->expectException(PathSecurityException::class);
+            $this->createFilesystem()->move('filesystem-test://external/directory', 'moved');
+        } finally {
+            stream_wrapper_unregister('filesystem-test');
+            $this->assertSame(0, StatTrackingStreamWrapper::$statCalls);
+        }
+    }
+
+    public function testRelativeBaseRemainsAnchoredWhenMoveChangesWorkingDirectory()
+    {
+        $outsidePath = $this->tempPath.'-outside';
+        $workingPath = $this->tempPath.'/nested/runtime';
+        $originalWorkingDirectory = getcwd();
+
+        $this->symfonyFilesystem->mkdir([$workingPath, $outsidePath]);
+
+        try {
+            chdir($workingPath);
+
+            $filesystem = new Filesystem($this->symfonyFilesystem, '../..');
+            $outsideFile = $outsidePath.'/escaped.txt';
+            $assertOutsideMoveIsBlocked = function () use ($filesystem, $outsideFile): void {
+                try {
+                    $filesystem->move($this->tempPath.'/sample.txt', $outsideFile);
+                    $this->fail('Moving a file outside the base path should not be possible.');
+                } catch (PathSecurityException $e) {
+                    $this->assertStringContainsString('outside the allowed base path', $e->getMessage());
+                }
+            };
+
+            $assertOutsideMoveIsBlocked();
+            $filesystem->move($workingPath, $this->tempPath.'/runtime');
+            $assertOutsideMoveIsBlocked();
+
+            $this->assertFileExists($this->tempPath.'/sample.txt');
+            $this->assertFileDoesNotExist($outsideFile);
+        } finally {
+            if (false !== $originalWorkingDirectory) {
+                chdir($originalWorkingDirectory);
+            }
+
+            $this->symfonyFilesystem->remove($outsidePath);
+        }
+    }
+
     public function testDelete()
     {
         $filesystem = $this->createFilesystem(allowDelete: true);
@@ -201,6 +257,20 @@ class FilesystemTest extends TestCase
         $this->expectExceptionMessage('Delete operations are not permitted');
 
         $filesystem->delete('sample.txt');
+    }
+
+    public function testDeleteValidatesPathBeforeCheckingItsType()
+    {
+        StatTrackingStreamWrapper::$statCalls = 0;
+        $this->assertTrue(stream_wrapper_register('filesystem-test', StatTrackingStreamWrapper::class));
+
+        try {
+            $this->expectException(PathSecurityException::class);
+            $this->createFilesystem(allowDelete: true)->delete('filesystem-test://external/directory');
+        } finally {
+            stream_wrapper_unregister('filesystem-test');
+            $this->assertSame(0, StatTrackingStreamWrapper::$statCalls);
+        }
     }
 
     public function testMkdir()
@@ -313,6 +383,76 @@ class FilesystemTest extends TestCase
         $filesystem->read('script.php');
     }
 
+    #[DataProvider('provideExecutableFilenames')]
+    public function testWriteDeniesExecutableExtensionsByDefault(string $filename)
+    {
+        $filesystem = $this->createFilesystem();
+
+        try {
+            $filesystem->write($filename, '<?php echo "test";');
+            $this->fail('Expected PathSecurityException was not thrown.');
+        } catch (PathSecurityException $e) {
+            $this->assertStringContainsString('is not allowed', $e->getMessage());
+        }
+
+        $this->assertFileDoesNotExist($this->tempPath.'/'.$filename);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function provideExecutableFilenames(): iterable
+    {
+        foreach (['php', 'php3', 'php4', 'php5', 'php7', 'php8', 'phps', 'pht', 'phtml', 'phar', 'sh', 'exe', 'bat'] as $extension) {
+            yield $extension => ['shell.'.$extension];
+        }
+
+        yield 'uppercase' => ['shell.PHTML'];
+    }
+
+    public function testMoveDeniesRenamingToExecutableExtension()
+    {
+        $filesystem = $this->createFilesystem();
+
+        $this->expectException(PathSecurityException::class);
+        $this->expectExceptionMessage('Extension "phtml" is not allowed');
+
+        $filesystem->move('sample.txt', 'shell.phtml');
+    }
+
+    public function testDeniedExtensionPreventsMovingDirectoryContainingDeniedFiles()
+    {
+        $this->symfonyFilesystem->dumpFile($this->tempPath.'/private/shell.php', '<?php echo "test";');
+
+        $filesystem = $this->createFilesystem();
+
+        try {
+            $filesystem->move('private', 'public');
+            $this->fail('Expected PathSecurityException was not thrown.');
+        } catch (PathSecurityException $e) {
+            $this->assertSame('Extension "php" is not allowed.', $e->getMessage());
+        }
+
+        $this->assertFileExists($this->tempPath.'/private/shell.php');
+        $this->assertDirectoryDoesNotExist($this->tempPath.'/public');
+    }
+
+    public function testDeniedExtensionPreventsDeletingDirectoryContainingDeniedFiles()
+    {
+        $this->symfonyFilesystem->dumpFile($this->tempPath.'/project/index.php', '<?php echo "test";');
+
+        $filesystem = $this->createFilesystem(allowDelete: true);
+
+        try {
+            $filesystem->delete('project');
+            $this->fail('Expected PathSecurityException was not thrown.');
+        } catch (PathSecurityException $e) {
+            $this->assertSame('Extension "php" is not allowed.', $e->getMessage());
+        }
+
+        $this->assertFileExists($this->tempPath.'/project/index.php');
+    }
+
     public function testDeniedPatternPrevented()
     {
         $this->symfonyFilesystem->dumpFile($this->tempPath.'/.hidden', 'secret');
@@ -325,20 +465,160 @@ class FilesystemTest extends TestCase
         $filesystem->read('.hidden');
     }
 
+    public function testDeniedPatternPreventsReadInsideHiddenDirectory()
+    {
+        $this->symfonyFilesystem->dumpFile($this->tempPath.'/.git/config', 'secret');
+
+        $filesystem = $this->createFilesystem();
+
+        $this->expectException(PathSecurityException::class);
+        $this->expectExceptionMessage('Path ".git/config" matches denied pattern ".*"');
+
+        $filesystem->read('.git/config');
+    }
+
+    public function testDeniedPatternPreventsWriteBelowDeniedDirectory()
+    {
+        $this->symfonyFilesystem->mkdir($this->tempPath.'/.git/hooks');
+
+        $filesystem = $this->createFilesystem(deniedPatterns: ['.git/*']);
+
+        $this->expectException(PathSecurityException::class);
+        $this->expectExceptionMessage('Path ".git/hooks/pre-commit" matches denied pattern ".git/*"');
+
+        $filesystem->write('.git/hooks/pre-commit', 'malicious');
+    }
+
+    public function testDeniedPatternPreventsMovingDirectoryContainingDeniedPaths()
+    {
+        $filesystem = $this->createFilesystem(deniedPatterns: ['nested/*']);
+
+        $this->expectException(PathSecurityException::class);
+        $this->expectExceptionMessage('Path "nested/file.txt" matches denied pattern "nested/*"');
+
+        $filesystem->move('nested', 'other');
+    }
+
+    public function testDeniedPatternPreventsMovingDirectoryIntoDeniedPaths()
+    {
+        $filesystem = $this->createFilesystem(deniedPatterns: ['hooks/*']);
+
+        $this->expectException(PathSecurityException::class);
+        $this->expectExceptionMessage('Path "hooks/file.txt" matches denied pattern "hooks/*"');
+
+        $filesystem->move('nested', 'hooks');
+    }
+
+    public function testDeniedPatternPreventsMovingOntoDirectoryContainingDeniedPaths()
+    {
+        $this->symfonyFilesystem->dumpFile($this->tempPath.'/other/.env', 'SECRET=1');
+
+        $filesystem = $this->createFilesystem();
+
+        $this->expectException(PathSecurityException::class);
+        $this->expectExceptionMessage('Path "other/.env" matches denied pattern ".*"');
+
+        $filesystem->move('nested', 'other');
+    }
+
+    public function testDeniedPatternPreventsDeletingDirectoryContainingDeniedPaths()
+    {
+        $filesystem = $this->createFilesystem(allowDelete: true, deniedPatterns: ['nested/*']);
+
+        $this->expectException(PathSecurityException::class);
+        $this->expectExceptionMessage('Path "nested/file.txt" matches denied pattern "nested/*"');
+
+        $filesystem->delete('nested');
+    }
+
+    public function testDeniedPatternPreventsDeletingDirectoryContainingHiddenPaths()
+    {
+        $this->symfonyFilesystem->dumpFile($this->tempPath.'/project/.git/config', 'secret');
+
+        $filesystem = $this->createFilesystem(allowDelete: true);
+
+        try {
+            $filesystem->delete('project');
+            $this->fail('Expected PathSecurityException was not thrown.');
+        } catch (PathSecurityException $e) {
+            $this->assertStringContainsString('matches denied pattern ".*"', $e->getMessage());
+        }
+
+        $this->assertFileExists($this->tempPath.'/project/.git/config');
+    }
+
+    public function testDeniedPathPatternDoesNotAffectUnrelatedPaths()
+    {
+        $filesystem = $this->createFilesystem(deniedPatterns: ['nested/*']);
+
+        $this->assertNotEmpty($filesystem->list('.'));
+        $this->assertStringContainsString('Successfully moved', $filesystem->move('sample.txt', 'moved.txt'));
+    }
+
+    public function testModelIsToldThatThePathDoesNotExist()
+    {
+        $result = $this->executeToolCall('filesystem_read', ['path' => 'does-not-exist.txt']);
+
+        $this->assertSame('Path "does-not-exist.txt" does not exist.', $result);
+    }
+
+    public function testModelIsToldThatWriteOperationsAreNotPermitted()
+    {
+        $result = $this->executeToolCall('filesystem_write', ['path' => 'new.txt', 'content' => 'content'], $this->createFilesystem(allowWrite: false));
+
+        $this->assertSame('Write operations are not permitted.', $result);
+    }
+
+    public function testModelIsNotToldTheServerPathOutsideTheBasePath()
+    {
+        $outsidePath = sys_get_temp_dir().'/filesystem_outside_'.uniqid();
+        $this->symfonyFilesystem->dumpFile($outsidePath.'/secret.txt', 'secret');
+        $this->symfonyFilesystem->symlink($outsidePath.'/secret.txt', $this->tempPath.'/link.txt');
+
+        try {
+            $result = $this->executeToolCall('filesystem_read', ['path' => 'link.txt']);
+        } finally {
+            $this->symfonyFilesystem->remove($outsidePath);
+        }
+
+        $this->assertSame('Path "link.txt" is outside the allowed base path.', $result);
+    }
+
+    public function testModelIsNotToldTheServerPathOfAMissingBasePath()
+    {
+        $filesystem = new Filesystem($this->symfonyFilesystem, $this->tempPath.'/missing');
+
+        $result = $this->executeToolCall('filesystem_read', ['path' => $this->tempPath.'/sample.txt'], $filesystem);
+
+        $this->assertSame('The base path of the filesystem does not exist.', $result);
+    }
+
+    /**
+     * @param array<string, mixed> $arguments
+     */
+    private function executeToolCall(string $name, array $arguments, ?Filesystem $filesystem = null): mixed
+    {
+        $toolbox = new FaultTolerantToolbox(new Toolbox([$filesystem ?? $this->createFilesystem()]));
+
+        return $toolbox->execute(new ToolCall('call', $name, $arguments))->getResult();
+    }
+
+    /**
+     * @param list<string> $deniedPatterns
+     */
     private function createFilesystem(
         bool $allowWrite = true,
         bool $allowDelete = false,
         int $maxReadSize = 10485760,
+        array $deniedPatterns = ['.*', '*.env*'],
     ): Filesystem {
         return new Filesystem(
             $this->symfonyFilesystem,
             $this->tempPath,
             $allowWrite,
             $allowDelete,
-            [],
-            ['php', 'phar', 'sh', 'exe', 'bat'],
-            ['.*', '*.env*'],
-            $maxReadSize,
+            deniedPatterns: $deniedPatterns,
+            maxReadSize: $maxReadSize,
         );
     }
 }

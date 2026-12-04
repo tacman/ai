@@ -14,6 +14,7 @@ namespace Symfony\AI\Platform\Bridge\ClaudeCode;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Bridge\ClaudeCode\Exception\CliNotFoundException;
+use Symfony\AI\Platform\Exception\MissingModelSupportException;
 use Symfony\AI\Platform\Model;
 use Symfony\AI\Platform\ModelClientInterface;
 use Symfony\AI\Platform\Result\RawResultInterface;
@@ -31,7 +32,6 @@ final class ModelClient implements ModelClientInterface
      * @var array<string, string>
      */
     private const OPTION_FLAG_MAP = [
-        'tools' => '--allowedTools',
         'allowed_tools' => '--allowedTools',
     ];
 
@@ -54,6 +54,11 @@ final class ModelClient implements ModelClientInterface
 
     public function request(Model $model, array|string $payload, array $options = []): RawResultInterface
     {
+        // the CLI only runs its built-in tools, given by name, it cannot call tools of the application
+        if (\is_array($options['tools'] ?? null) && [] !== array_filter($options['tools'], static fn (mixed $tool): bool => !\is_string($tool))) {
+            throw MissingModelSupportException::forToolCalling($model);
+        }
+
         if (!isset($options['model'])) {
             $options['model'] = $model->getName();
         }
@@ -94,7 +99,11 @@ final class ModelClient implements ModelClientInterface
         foreach ($options as $key => $value) {
             $flag = self::OPTION_FLAG_MAP[$key] ?? '--'.str_replace('_', '-', $key);
 
-            if (\is_array($value)) {
+            // an empty tool list, also passed by an Agent exposing no tools, disables all built-in tools
+            if ('tools' === $key && [] === $value) {
+                $command[] = $flag;
+                $command[] = '';
+            } elseif (\is_array($value)) {
                 foreach ($value as $item) {
                     $command[] = $flag;
                     $command[] = (string) $item;

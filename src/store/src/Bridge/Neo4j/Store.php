@@ -15,6 +15,7 @@ use Symfony\AI\Platform\Vector\NullVector;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\RuntimeException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
@@ -31,17 +32,17 @@ final class Store implements ManagedStoreInterface, StoreInterface
 {
     private const BATCH_SIZE = 10000;
 
+    /**
+     * @param HttpClientInterface $httpClient HTTP client scoped to the Neo4j instance, see {@see StoreFactory}
+     */
     public function __construct(
         private readonly HttpClientInterface $httpClient,
-        private readonly string $endpointUrl,
-        private readonly string $username,
-        #[\SensitiveParameter] private readonly string $password,
         private readonly string $databaseName,
         private readonly string $vectorIndexName,
         private readonly string $nodeName,
         private readonly string $embeddingsField = 'embeddings',
-        private readonly int $embeddingsDimension = 1536,
-        private readonly string $embeddingsDistance = 'cosine',
+        private readonly int $dimensions = 1536,
+        private readonly string $metric = 'cosine',
         private readonly bool $quantization = false,
     ) {
     }
@@ -51,14 +52,14 @@ final class Store implements ManagedStoreInterface, StoreInterface
         $this->request('POST', \sprintf('db/%s/query/v2', $this->databaseName), [
             'statement' => \sprintf(
                 'CREATE VECTOR INDEX %s IF NOT EXISTS FOR (n:%s) ON n.%s OPTIONS { indexConfig: {`vector.dimensions`: %d, `vector.similarity_function`: "%s", `vector.quantization.enabled`: %s}}',
-                $this->vectorIndexName, $this->nodeName, $this->embeddingsField, $this->embeddingsDimension, $this->embeddingsDistance, $this->quantization ? 'true' : 'false',
+                $this->vectorIndexName, $this->nodeName, $this->embeddingsField, $this->dimensions, $this->metric, $this->quantization ? 'true' : 'false',
             ),
         ]);
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function add(VectorDocumentInterface|array $documents): void
     {
-        if ($documents instanceof VectorDocument) {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
@@ -121,8 +122,9 @@ final class Store implements ManagedStoreInterface, StoreInterface
 
         $vector = $query->getVector();
         $response = $this->request('POST', \sprintf('db/%s/query/v2', $this->databaseName), [
-            'statement' => \sprintf('CALL db.index.vector.queryNodes("%s", 5, $vectors) YIELD node, score RETURN node, score', $this->vectorIndexName),
+            'statement' => \sprintf('CALL db.index.vector.queryNodes("%s", $limit, $vectors) YIELD node, score RETURN node, score', $this->vectorIndexName),
             'parameters' => [
+                'limit' => $options['limit'] ?? 5,
                 'vectors' => $vector->getData(),
             ],
         ]);
@@ -132,11 +134,26 @@ final class Store implements ManagedStoreInterface, StoreInterface
         }
     }
 
+    /**
+     * @param array{batch_size?: int} $options
+     */
     public function drop(array $options = []): void
     {
+        // the database can hold other data, so only the store's nodes are deleted
+        $this->clear($options);
+
         $this->request('POST', \sprintf('db/%s/query/v2', $this->databaseName), [
-            'statement' => 'MATCH (n) DETACH DELETE n',
+            'statement' => \sprintf('DROP INDEX %s IF EXISTS', $this->vectorIndexName),
         ]);
+    }
+
+    public function count(): int
+    {
+        $response = $this->request('POST', \sprintf('db/%s/query/v2', $this->databaseName), [
+            'statement' => \sprintf('MATCH (n:%s) RETURN count(n) AS count', $this->nodeName),
+        ]);
+
+        return $response['data']['values'][0][0] ?? 0;
     }
 
     /**
@@ -162,12 +179,9 @@ final class Store implements ManagedStoreInterface, StoreInterface
      *
      * @return array<string, mixed>
      */
-    private function request(string $method, string $endpoint, array $payload = []): array
+    private function request(string $method, string $path, array $payload = []): array
     {
-        $url = \sprintf('%s/%s', $this->endpointUrl, $endpoint);
-
-        $response = $this->httpClient->request($method, $url, [
-            'auth_basic' => \sprintf('%s:%s', $this->username, $this->password),
+        $response = $this->httpClient->request($method, $path, [
             'json' => $payload,
         ]);
 
@@ -189,7 +203,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
     /**
      * @param array<string|int, mixed> $data
      */
-    private function convertToVectorDocument(array $data): VectorDocument
+    private function convertToVectorDocument(array $data): VectorDocumentInterface
     {
         $payload = $data[0];
 

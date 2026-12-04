@@ -1,6 +1,48 @@
 CHANGELOG
 =========
 
+1.0
+---
+
+ * Allow the `#[AsTool]` attribute on public methods, making the tool call the method it is placed on
+ * [BC BREAK] Accept a `Symfony\AI\Platform\Model` instance as model of `Agent`, `Input`, `Output` and as `model` option of `ModelOverrideInputProcessor`, widening the return type of their `getModel()` methods to `string|Model`
+ * Add an optional reason to `ExecutionInterface::cancel()` and `Exception\CancellationException` carrying it, thrown by `getResult()` of a canceled execution
+ * Add optional `Toolbox\AmpToolExecutor` to run tool calls concurrently with Amp and Revolt
+ * Add `Toolbox\Exception\ToolErrorException`, whose message is the result that the model gets for the failed tool call
+ * Add `Toolbox\Source\SourceCollectionNormalizer`, keeping the sources of an answer when its messages are serialized
+ * Add `MessageStore\MessageStoreInterface::delete()` removing a single conversation
+ * Add `MessageStore\ManagedMessageStoreInterface`, `MessageStore\TraceableMessageStore` and the `ai:message-store:setup` & `ai:message-store:drop` commands
+ * Add `MessageStore\ConflictDetector` for message store bridges detecting messages saved in the meantime
+ * Add `MessageStore\MessageStoreInterface` and `MessageStore\InMemoryMessageStore` keeping message bags by their ID, and the `$messageStore` argument of `Agent` continuing and saving the stored conversation
+ * Add `ExecutionInterface`, returned by `AgentInterface::call()`
+ * Add `ExecutionStatus` and `Execution::getStatus()`, `isSuspended()`, `getPendingToolCalls()`, `getError()` and `getId()` to read where an execution stands
+ * Keep the phase of a streamed text when the `Runner` turns the round into a result
+ * Add `Execution::getMessages()` returning the given messages followed by the messages of the run, each assistant message carrying the metadata of its own model request
+ * Add an optional `$messages` argument to `Update\Result`, for agents providing the messages of their execution
+ * [BC BREAK] The agent no longer changes the given `MessageBag`: input processors replace it with `Input::setMessageBag()`, and the tool loop runs on its own copy
+ * [BC BREAK] Remove the `excludeToolMessages` argument of `Agent`, tool messages never reach the caller's `MessageBag`
+ * Add a `$toolResultConverter` argument to `Agent` to customize how tool results are converted for the model
+ * Add tool effect hints to `AsTool` and the tool factories
+
+0.15
+----
+
+ * Add an optional class argument to `Execution::asObject()`, asserting the structured output is an instance of that class and letting static analysis infer it as the return type
+ * Add `Progress::STAGE_MODEL_REQUEST`, `Progress::STAGE_DELTA`, `Progress::STAGE_TOOL_CALL` and `Progress::STAGE_HANDOFF` constants for the stage names this package itself reports, used internally wherever a stage was matched or constructed with a raw string
+
+0.14
+----
+
+ * Add `Execution::cancel()` to stop an active execution and cancel its active HTTP response
+ * `MultiAgent` and `SpeechAgent` now forward the `Progress` updates of the executions they delegate to, and `MultiAgent` reports its routing as a `Progress` update of the `handoff` stage carrying the orchestrator's `MultiAgent\Handoff\Decision` as payload
+ * [BC BREAK] `Bridge\SimilaritySearch\SimilaritySearch::getUsedDocuments()` returns `Store\Document\VectorDocumentInterface[]` instead of `Store\Document\VectorDocument[]`, following the retriever it reads from
+ * Add an optional `Stopwatch` to `Toolbox\TraceableToolbox` and `TraceableAgent`, timing each tool execution and the consumption of each agent execution
+ * Add `Execution\Execution::isStreamed()`
+ * Add `Toolbox\FiberToolExecutor` to run tool calls concurrently through PHP Fibers, together with a `Toolbox\SuspendableTrait` for cooperative tools
+ * Add `Toolbox\AbstractToolbox` holding the shared part of executing a tool call - looking the tool up, the tool call events and the error handling - so a toolbox in front of a remote tool protocol only implements how a call is turned into a value
+ * Add `Toolbox\ChainToolbox` offering the tools of several toolboxes to one agent
+ * Add `#[MapToolArguments]` to map a flat tool-call payload onto a single DTO parameter while exposing the DTO properties as the tool schema root
+
 0.13
 ----
 

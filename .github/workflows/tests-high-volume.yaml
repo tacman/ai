@@ -21,10 +21,12 @@ env:
 jobs:
     matrix:
         name: Matrix
+        if: github.repository == 'symfony/ai'
         uses: ./.github/workflows/build-matrix.yaml
 
     store-bridges-integration:
         name: High Volume / Store / ${{ matrix.bridge }}
+        if: github.repository == 'symfony/ai'
         needs: matrix
         runs-on: ubuntu-latest
         timeout-minutes: 30
@@ -63,10 +65,12 @@ jobs:
                   working-directory: tmp/store/src/Bridge/${{ matrix.bridge }}
 
             - name: Start Docker services
+              if: hashFiles(format('tmp/store/src/Bridge/{0}/compose.yaml', matrix.bridge)) != ''
               working-directory: tmp/store/src/Bridge/${{ matrix.bridge }}
-              run: docker compose up -d --wait || true
+              run: docker compose up -d --wait
 
             - name: Wait for services to be ready
+              if: hashFiles(format('tmp/store/src/Bridge/{0}/compose.yaml', matrix.bridge)) != ''
               run: sleep 15
 
             - name: Run integration tests

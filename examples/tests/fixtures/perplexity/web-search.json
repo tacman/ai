@@ -1,0 +1,58 @@
+{
+    "interactions": [
+        {
+            "request": {
+                "method": "POST",
+                "url": "https://api.perplexity.ai/v1/agent",
+                "signature": "2bebccd75ab1df064473f80ff642f0e2",
+                "signature_v2": "f810e5d196bd9cb714f2b4a1f1f75577",
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                },
+                "body": "{\"tools\":[{\"type\":\"web_search\",\"filters\":{\"search_domain_filter\":[\"wikipedia.org\"],\"search_recency_filter\":\"month\"}}],\"tool_choice\":{\"type\":\"web_search\"},\"model\":\"perplexity\\/sonar\",\"input\":[{\"role\":\"user\",\"content\":\"What is the best French cheese?\"}]}"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "server": [
+                        "cloudflare"
+                    ],
+                    "x-ratelimit-limit": [
+                        "1"
+                    ],
+                    "x-ratelimit-remaining": [
+                        "0"
+                    ],
+                    "x-ratelimit-reset": [
+                        "1790757804"
+                    ],
+                    "x-ratelimit-used": [
+                        "1"
+                    ],
+                    "access-control-allow-origin": [
+                        "*"
+                    ],
+                    "set-cookie": [
+                        "[redacted]"
+                    ],
+                    "strict-transport-security": [
+                        "max-age=15552000; includeSubDomains; preload"
+                    ],
+                    "content-encoding": [
+                        "gzip"
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\"background\":false,\"completed_at\":1790757798,\"created_at\":1790757798,\"error\":null,\"frequency_penalty\":0,\"id\":\"resp_a9feb0a3-8103-4cfa-a556-31c331eda169\",\"incomplete_details\":null,\"instructions\":null,\"max_output_tokens\":null,\"max_tool_calls\":null,\"metadata\":{},\"model\":\"perplexity/sonar\",\"object\":\"response\",\"output\":[{\"queries\":[\"best French cheese favorite France cheese experts Comté Brie de Meaux Roquefort\",\"French cheese most popular France 2025 survey\"],\"results\":[{\"date\":\"2026-09-26\",\"id\":1,\"last_updated\":\"2026-09-25\",\"snippet\":\"The British Cheese Board once claimed that Britain had about 700 distinct local cheeses.^[48]^ France and Italy have perhaps 400 each; a French proverb says there is a different French cheese for every day of the year; and Charles de Gaulle once asked \\\"how can you govern a country in which there are 246 kinds of cheese?\\\".^[49]^\",\"source\":\"web\",\"title\":\"Cheese\",\"url\":\"https://en.wikipedia.org/wiki/Cheese\"},{\"date\":\"2026-09-02\",\"id\":2,\"last_updated\":\"2026-09-14\",\"snippet\":\"Actuellement, Wikipédia compte 2 779 609 entrées encyclopédiques, dont 2 272 articles ayant obtenu le label « Article de qualité » et 4 311 articles ayant obtenu celui de « Bon article ».\",\"source\":\"web\",\"title\":\"Wikipédia:Wikimag/2026/36 — Wikipédia\",\"url\":\"https://fr.wikipedia.org/wiki/Wikip%C3%A9dia:Wikimag/2026/36\"},{\"date\":\"2026-09-01\",\"id\":3,\"last_updated\":\"2026-09-29\",\"snippet\":\"This category combines all articles with dead links to other websites from September 2026 (2026-09) to enable us to work through the backlog more systematically.\\n...\\n- 2025 Moto3 World Championship\",\"source\":\"web\",\"title\":\"Category:Articles with dead links to other websites from September ...\",\"url\":\"https://simple.wikipedia.org/wiki/Category:Articles_with_dead_links_to_other_websites_from_September_2026\"},{\"date\":\"2026-09-27\",\"id\":4,\"last_updated\":\"2026-08-31\",\"snippet\":\"**Nouvelle-Aquitaine** (French pronunciation: [nuvɛl akitɛn] ^ⓘ^) is the largest administrative region in France by area, located in the west and southwest of Metropolitan France.\\n...\\n|Population (2023)|Population (2023)|\",\"source\":\"web\",\"title\":\"Nouvelle-Aquitaine\",\"url\":\"https://en.wikipedia.org/wiki/Nouvelle-Aquitaine\"},{\"date\":\"2026-09-04\",\"id\":5,\"last_updated\":\"2026-09-06\",\"snippet\":\"|François Kerlouégan|26/10/21|Faible|Ébauche|- Historiographie - Langues| |\",\"source\":\"web\",\"title\":\"Projet:Franche-Comté/Évaluation/Index/8 — Wikipédia\",\"url\":\"https://fr.wikipedia.org/wiki/Projet:Franche-Comt%C3%A9/%C3%89valuation/Index/8\"},{\"date\":\"2026-09-16\",\"id\":6,\"last_updated\":\"2026-09-25\",\"snippet\":\"|Comté|Franche-Comté|**Comté** (or **Gruyère de Comté**) is a French cheese made from unpasteurized cow's milk in the Franche-Comté traditional province of eastern France bordering Switzerland and sharing much of its cuisine.\\n...\\n|Roquefort|Roquefort-sur-Soulzon|**Roquefort** is a sheep milk cheese from Southern France, and is one of the world's best known blue cheeses.^[89]^ Though similar cheeses are produced el\",\"source\":\"web\",\"title\":\"List of Protected Designation of Origin products by country\",\"url\":\"https://en.wikipedia.org/wiki/List_of_Protected_Designation_of_Origin_products_by_country\"},{\"date\":\"2026-09-04\",\"id\":7,\"last_updated\":\"2026-09-06\",\"snippet\":\"|Tour de Corse|28/10/23|Moyenne|A|- Automobile - France - Sport - Sport automobile| |\",\"source\":\"web\",\"title\":\"Projet:Corse/Évaluation/Index/1 — Wikipédia\",\"url\":\"https://fr.wikipedia.org/wiki/Projet:Corse/%C3%89valuation/Index/1\"},{\"date\":\"2026-09-12\",\"id\":8,\"last_updated\":\"2026-09-29\",\"snippet\":\"Cheese də zauro kəske kuru nzəliwo kuruwuro cam kozəna.[3] Cheese cibbuwa, alamanna Cheddar-a Parmesan-a, cheese təlala-a, alamanna Brie-a au cheese cam kanyibe-a kozənaro ngəwuro dəgayin.\",\"source\":\"web\",\"title\":\"Cheese - Wikipedia\",\"url\":\"https://knc.wikipedia.org/wiki/Cheese\"},{\"date\":\"2026-09-13\",\"id\":9,\"last_updated\":\"2026-09-13\",\"snippet\":\"BA : - Arabo-boulonnais\\n- Aubin-Edmond Arsenault\\n- Ça (personnage)\\n...\\n- Karby (2017)\",\"source\":\"web\",\"title\":\"Wikipédia:Le Bistro/13 septembre 2026 — Wikipédia\",\"url\":\"https://fr.wikipedia.org/wiki/Wikip%C3%A9dia:Le_Bistro/13_septembre_2026\"},{\"date\":\"2026-09-17\",\"id\":10,\"last_updated\":\"2026-09-29\",\"snippet\":\"Amiens is known for a few local foods, including \\\"macarons d'Amiens\\\", small, round-shaped biscuit-type macaroons made from almond paste, fruit and honey, which were first recorded in 1855;^[175]^ \\\"tuiles amienoises\\\" [fr], chocolate and orange curved \\\"tuiles\\\" or biscuits; Pâté de canard d'Amiens [fr] – duck pâté in pastry, made since the 17th century;^[176]^ and \\\"la ficelle Picarde\\\", an oven-baked cheese-topped crêpe with ham and mushroom filling,^[172]^^[177]^ then topped with fresh cream flav\",\"source\":\"web\",\"title\":\"Amiens\",\"url\":\"https://en.wikipedia.org/wiki/Amiens\"},{\"date\":\"2026-09-16\",\"id\":11,\"last_updated\":\"2026-08-26\",\"snippet\":\"Roquefort blue cheese comes from the village of Roquefort-sur-Soulzon, France.\",\"source\":\"web\",\"title\":\"Blue cheese\",\"url\":\"https://en.wikipedia.org/wiki/Blue_cheese\"},{\"date\":\"2026-09-13\",\"id\":12,\"last_updated\":\"2026-09-14\",\"snippet\":\"Sur les **547** articles du Portail:Territoire de Belfort, **32** n'ont pas encore le modèle {{Wikiprojet|Territoire de Belfort|?}} en page de discussion.██████████94,1 % d'évaluation / Portail:Territoire de BelfortPour voir l'écart, utiliser un de ces outils\",\"source\":\"web\",\"title\":\"Projet:Territoire de Belfort/Évaluation/Statistiques détaillées — Wikipédia\",\"url\":\"https://fr.wikipedia.org/wiki/Projet:Territoire_de_Belfort/%C3%89valuation/Statistiques_d%C3%A9taill%C3%A9es\"},{\"date\":\"2026-09-08\",\"id\":13,\"last_updated\":\"2026-09-09\",\"snippet\":\"**Brie** er en fransk kommune som ligger i departementet Aisne.\",\"source\":\"web\",\"title\":\"Brie (Aisne) – Wikipedia\",\"url\":\"https://no.wikipedia.org/wiki/Brie_(Aisne)\"},{\"date\":\"2026-09-04\",\"id\":14,\"last_updated\":\"2026-09-07\",\"snippet\":\"**أوتون** جبن طري غير مضغوط وغير مطبوخ ذو قشرة طبيعية، يُصنع من حليب الماعز الخام، وأحيانًا من حليب البقر يمكن مزج النوعين.\",\"source\":\"web\",\"title\":\"أوتون (جبن) - ويكيبيديا\",\"url\":\"https://ar.wikipedia.org/wiki/%D8%A3%D9%88%D8%AA%D9%88%D9%86_(%D8%AC%D8%A8%D9%86)\"},{\"date\":\"2026-09-18\",\"id\":15,\"last_updated\":\"2026-09-24\",\"snippet\":\"The Belgian food historian Pierre Leclercq has traced the history of the French fry and asserts that \\\"it is clear that fries are of French origin\\\".^[39]^ They became an emblematic Parisian dish in the 19th century.\\n...\\n(2001).\",\"source\":\"web\",\"title\":\"French fries\",\"url\":\"https://en.wikipedia.org/wiki/French_fries\"}],\"type\":\"search_results\"},{\"content\":[{\"annotations\":[],\"text\":\"There’s no objective “best,” but **Comté** is a great all-round choice: nutty, savory, and usually approachable. For a soft, buttery cheese, try **Brie de Meaux**; for a bold blue, **Roquefort**.\",\"type\":\"output_text\"}],\"id\":\"msg_afb4aff3-1b20-4e8e-a0f2-1f4a933659b4\",\"role\":\"assistant\",\"status\":\"completed\",\"type\":\"message\"}],\"parallel_tool_calls\":true,\"presence_penalty\":0,\"previous_response_id\":null,\"prompt_cache_key\":null,\"reasoning\":null,\"safety_identifier\":null,\"service_tier\":\"default\",\"status\":\"completed\",\"store\":true,\"temperature\":1,\"text\":{\"format\":{\"type\":\"text\"}},\"tool_choice\":\"auto\",\"tools\":[{\"type\":\"web_search\",\"filters\":{\"search_domain_filter\":[\"wikipedia.org\"],\"search_recency_filter\":\"month\"}}],\"top_logprobs\":0,\"top_p\":1,\"truncation\":\"\",\"usage\":{\"cost\":{\"cache_creation_cost\":0.00051,\"currency\":\"USD\",\"input_cost\":0.00014,\"output_cost\":0.00032,\"tool_calls_cost\":0.0025,\"tool_calls_cost_details\":{\"search_web\":0.0025},\"total_cost\":0.00347},\"input_tokens\":2593,\"input_tokens_details\":{\"cache_creation_input_tokens\":2052,\"cache_read_input_tokens\":0,\"cached_tokens\":0},\"output_tokens\":128,\"output_tokens_details\":{\"reasoning_tokens\":0},\"tool_calls_details\":{\"search_web\":{\"cost_usd\":0.0025,\"invocation\":1}},\"total_tokens\":2721},\"user\":null}\n"
+            }
+        }
+    ]
+}

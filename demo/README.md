@@ -16,16 +16,19 @@ What you need to run this demo:
 * [Docker](https://www.docker.com/) with [Docker Compose Plugin](https://docs.docker.com/compose/)
 * Your Favorite IDE or Editor
 * An [OpenAI API Key](https://platform.openai.com/docs/api-reference/create-and-export-an-api-key)
+* [Node.js](https://nodejs.org/) - only for the MCP example: one of its three servers speaks the
+  legacy HTTP+SSE transport and is reached through `npx mcp-remote`
 
 ## Technology
 
 This small demo sits on top of following technologies:
 
 * [PHP >= 8.4](https://www.php.net/releases/8.4/en.php)
-* [Symfony 8.0 incl. Twig, Asset Mapper & UX](https://symfony.com/)
+* [Symfony 8.2 incl. Twig, Asset Mapper & UX](https://symfony.com/)
 * [Bootstrap 5](https://getbootstrap.com/docs/5.0/getting-started/introduction/)
 * [OpenAI's GPT & Embeddings](https://platform.openai.com/docs/overview)
 * [PostgreSQL with pgvector](https://github.com/pgvector/pgvector)
+* [Symfony Messenger](https://symfony.com/doc/current/messenger.html) & [Mercure](https://mercure.rocks/)
 * [FrankenPHP](https://frankenphp.dev/)
 
 ## Setup
@@ -34,18 +37,24 @@ The setup is split into three parts, the Symfony application, the OpenAI configu
 
 ### 1. Symfony App
 
-Checkout the repository, start the docker environment and install dependencies:
+Checkout the repository, install the dependencies and start the server:
 
 ```shell
 git clone git@github.com:symfony/ai-demo.git
 cd ai-demo
 composer install
-docker compose up -d
 symfony serve -d
 ```
 
 Now you should be able to open https://localhost:8000/ in your browser,
 and the chatbot UI should be available for you to start chatting.
+
+`symfony serve` also starts the workers configured in `.symfony.local.yaml`: the Docker environment
+with PostgreSQL and a Mercure hub, and the Messenger worker - the Wikipedia bot researches in that
+worker and pushes its progress to the browser via the hub. Without the Symfony CLI, run
+`docker compose up -d` and `bin/console messenger:consume async` yourself.
+The updates are public, so every subscriber of the hub receives them - fine for a local demo, but in
+production, publish them as [private updates](https://symfony.com/doc/current/mercure.html#authorization).
 
 > [!NOTE]
 > You might have to bypass the security warning of your browser with regard to self-signed certificates.
@@ -74,7 +83,7 @@ You should be able to see the `OPENAI_API_KEY` in the list of environment variab
 To initialize the vector store, you need to run the following command:
 
 ```shell
-symfony console ai:store:setup ai.store.postgres.symfony_blog
+symfony console ai:store:setup blog
 symfony console ai:store:index blog -vv
 ```
 
@@ -83,6 +92,19 @@ Now you should be able to retrieve documents from the store:
 ```shell
 symfony console ai:store:retrieve blog "Week of Symfony"
 ```
+
+The movie chat keeps its movies in a Doctrine entity, and its embedding in a `vector` column of the
+same table. Create the table and load the movies from the Markdown files in `fixtures/movies/`.
+The embedding listener of the Doctrine store embeds them when the fixtures are flushed:
+
+```shell
+symfony console doctrine:migrations:migrate
+symfony console doctrine:fixtures:load
+symfony console ai:store:retrieve movies "dreams within dreams"
+```
+
+To embed all movies again, for example after changing the embedding model, run
+`symfony console ai:store:index movies`.
 
 **Don't forget to set up the project in your favorite IDE or editor.**
 
@@ -95,7 +117,7 @@ vendor/bin/phpunit --testsuite e2e  # end-to-end tests in a real browser
 
 ### End-to-End Tests
 
-The `e2e` suite uses [Symfony Panther](https://github.com/symfony/panther) to click through all ten
+The `e2e` suite uses [Symfony Panther](https://github.com/symfony/panther) to click through all eleven
 use cases and assert the Symfony AI panel of the profiler for the very request the click triggered.
 Every test calls an AI platform for real, which costs money and takes time - the suite is therefore
 excluded from the default one, and meant to be run locally.
@@ -106,13 +128,16 @@ Next to the setup above, it needs:
   downloads into `drivers/`. If only a Snap or Flatpak Chromium is installed, point Panther at it
   with `PANTHER_CHROME_BINARY` in `.env.test.local`.
 * **API keys** in `.env.local`, or exported in your environment - a test is skipped when the key of
-  its use case is missing: `OPENAI_API_KEY` for eight of them, `HUGGINGFACE_API_KEY` for the image
+  its use case is missing: `OPENAI_API_KEY` for nine of them, `HUGGINGFACE_API_KEY` for the image
   cropping, `MISTRAL_API_KEY` for the document OCR.
 * **ffmpeg** (optional) to convert the audio fixture for the fake microphone of the speech use case.
+* **The Mercure hub** of the Docker environment for the Wikipedia use case - `WikipediaTest` starts
+  its own Messenger worker, since Panther's web server does not.
 
 The blog store does not need to be indexed beforehand: `StoreTest` drives the indexing pipeline
-through the console commands, and `BlogTest` sets the store up and indexes it when it is empty. Both
-skip themselves when the database is not running.
+through the console commands, and `BlogTest` sets the store up and indexes it when it is empty.
+`MoviesTest` loads the movie fixtures when the table is empty. All of them skip themselves when the
+database is not running.
 
 Panther boots the application in the **dev** environment, because the profiler - and with it the
 Symfony AI panel - only collects data with `kernel.debug` enabled. The web server therefore reads
@@ -128,10 +153,16 @@ Screenshots of failing tests are written to `var/error-screenshots/`.
 
 ## Functionality
 
-* The chatbot application is a simple and small Symfony 8.0 application.
+* The chatbot application is a simple and small Symfony 8.2 application.
 * The UI is coupled to a [Twig LiveComponent](https://symfony.com/bundles/ux-live-component/current/index.html), that integrates different `Chat` implementations on top of the user's session.
-* You can reset the chat context by hitting the `Reset` button in the top right corner.
-* You find three different usage scenarios in the upper navbar.
+* The answer of an agent reaches the browser in one of three ways:
+  * **HTTP response** - most chats call the agent in the live component's request and render its answer.
+  * **Server-sent events** - the Turbo Stream and the recipe bot stream the answer in a second request, as Turbo Streams.
+  * **Mercure** - the Wikipedia bot hands the question to a Messenger worker, which pushes every step of
+    its research to the browser via a Mercure hub: the model's commentary on what it is about to look
+    up, each tool call, and the answer as it is written.
+* You can reset the chat context by hitting the `Reset chat` button in the top right corner.
+* You find eleven different usage scenarios in the upper navbar.
 
 ### MCP
 
@@ -244,3 +275,59 @@ itself rather than from reading the code.
 Add a class with a public method carrying `#[MateTool]` under `mate/src/`, then run
 `composer dump-autoload` and verify with `vendor/bin/mate tools:list`. See the
 [AI Mate documentation](https://symfony.com/doc/current/ai/components/mate.html) for detailed guides.
+
+## TypeSafe / Jev blog tagging (experimental branch)
+
+The `tac` branch contains a non-chat classification example. To clone this implementation:
+
+```shell
+git clone --branch tac https://github.com/tacman/ai.git
+cd ai/demo
+composer install
+docker compose up -d
+```
+
+Create a TypeSafe API key from [TypeSafe](https://typesafe.ai/) and add it to
+`demo/.env.local` (edit the file; preserve any existing settings):
+
+```dotenv
+TYPESAFE_API_KEY=your-typesafe-api-key
+```
+
+Use the PostgreSQL connection from Docker Compose, or configure `DATABASE_URL`
+for your own PostgreSQL instance. From `ai/demo`, load and classify one article:
+
+```shell
+symfony console app:blog:load-tags
+# Or evaluate up to ten entries available in the current RSS feed:
+symfony console app:blog:load-tags --limit=10
+symfony serve -d
+```
+
+Open `/blog-tags`, or select **Blog Tags** on the homepage. The loader creates
+its article table automatically and upserts by article URL. Re-running it makes
+new paid evaluations and replaces saved results for those URLs. The RSS feed is
+limited to recent entries; `--limit` does not crawl historical archive pages.
+
+Each article is sent once with all 17 fixed tag questions. Original published
+categories are collected separately, not supplied as model labels. The page reads
+saved results, so browsing and expanding **Show all tags** makes no API calls.
+No OpenAI key, embeddings, vector-store initialization or indexing is needed for
+this example. Other examples retain their own API-key requirements.
+
+Dark green badges indicate probabilities of at least 90%, light green 80–89%.
+Hover or focus a badge for its exact percentage. Each article can reveal all
+scores, including below-threshold candidates. The 80% display threshold is
+provisional, not an accuracy guarantee. The initial taxonomy deliberately retains
+the documented gap for **Documentation**, so some articles have no selected tags.
+
+The example pins `jev-1.13.0`. At the [published pricing](https://docs.typesafe.ai/models)
+checked September 22, 2026 ($0.042 per million input tokens, free output), the
+100 saved exploratory evaluations used 297,897 input tokens, approximately
+$0.0125. Your cost depends on input size and current pricing.
+
+Previously exported evaluation JSON can also be loaded without an API call:
+
+```shell
+symfony console app:blog:import-tags /path/to/evaluation.json
+```

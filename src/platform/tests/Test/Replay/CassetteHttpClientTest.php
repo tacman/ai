@@ -11,6 +11,7 @@
 
 namespace Symfony\AI\Platform\Tests\Test\Replay;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Exception\InvalidArgumentException;
 use Symfony\AI\Platform\Exception\RuntimeException;
@@ -25,6 +26,20 @@ use Symfony\Component\HttpClient\Response\MockResponse;
 
 final class CassetteHttpClientTest extends TestCase
 {
+    private const CONTENT_TYPE_HEADER = 'content-type';
+    private const GET_METHOD = 'GET';
+    private const INPUT_KEY = 'input';
+    private const INPUT_VALUE = 'Hello';
+    private const JSON_CONTENT_TYPE = 'application/json';
+    private const QUERY_MODEL_KEY = 'model';
+    private const TEMPERATURE_KEY = 'temperature';
+    private const RECORDED_MODEL = 'recorded-model';
+    private const REPLAYED_MODEL = 'replayed-model';
+    private const REPLAY_RESPONSE = '{"ok":true}';
+    private const RECORDED_TEMPERATURE = 1.0;
+    private const REPLAYED_TEMPERATURE = 1;
+    private const REQUEST_URL = 'https://example.com/chat';
+
     private string $path;
 
     protected function setUp(): void
@@ -65,6 +80,95 @@ final class CassetteHttpClientTest extends TestCase
         $this->assertFileExists($this->path);
     }
 
+    public function testRecordsStreamedUploadAndReplaysIt()
+    {
+        $file = tempnam(sys_get_temp_dir(), 'ai-upload-');
+        file_put_contents($file, 'audio bytes');
+
+        try {
+            $realClient = new MockHttpClient(new JsonMockResponse(['text' => 'hi']));
+            $recorder = new CassetteHttpClient(new HttpCassette($this->path), $realClient, record: true);
+
+            $handle = fopen($file, 'r');
+            $response = $recorder->request('POST', 'https://example.com/v1/audio/transcriptions', ['body' => ['model' => 'whisper-1', 'file' => $handle]]);
+            $this->assertSame(['text' => 'hi'], $response->toArray());
+            fclose($handle);
+
+            $replayer = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+            $handle = fopen($file, 'r');
+            $response = $replayer->request('POST', 'https://example.com/v1/audio/transcriptions', ['body' => ['model' => 'whisper-1', 'file' => $handle]]);
+            $this->assertSame(['text' => 'hi'], $response->toArray());
+            fclose($handle);
+        } finally {
+            unlink($file);
+        }
+    }
+
+    public function testAwsCredentialRequestsBypassRecording()
+    {
+        $realClient = new MockHttpClient([
+            new JsonMockResponse(['roleCredentials' => ['accessKeyId' => 'AKIDEXAMPLE', 'secretAccessKey' => 'secret']]),
+            new JsonMockResponse(['answer' => 'recorded']),
+        ]);
+        $client = new CassetteHttpClient(new HttpCassette($this->path), $realClient, record: true);
+
+        $credentials = $client->request('GET', 'https://portal.sso.eu-central-1.amazonaws.com/federation/credentials')->toArray();
+        $response = $client->request('POST', 'https://bedrock-mantle.eu-central-1.api.aws/anthropic/v1/messages')->toArray();
+
+        $this->assertSame('AKIDEXAMPLE', $credentials['roleCredentials']['accessKeyId']);
+        $this->assertSame(['answer' => 'recorded'], $response);
+
+        $data = json_decode((string) file_get_contents($this->path), true, flags: \JSON_THROW_ON_ERROR);
+        $this->assertCount(1, $data['interactions']);
+        $this->assertSame('https://bedrock-mantle.eu-central-1.api.aws/anthropic/v1/messages', $data['interactions'][0]['request']['url']);
+        $this->assertStringNotContainsString('AKIDEXAMPLE', (string) file_get_contents($this->path));
+        $this->assertStringNotContainsString('secret', (string) file_get_contents($this->path));
+    }
+
+    /**
+     * @return iterable<string, array{0: string}>
+     */
+    public static function provideAwsCredentialHosts(): iterable
+    {
+        yield 'sts global' => ['https://sts.amazonaws.com/'];
+        yield 'sts regional' => ['https://sts.eu-central-1.amazonaws.com/'];
+        yield 'sso portal' => ['https://portal.sso.eu-central-1.amazonaws.com/federation/credentials'];
+        yield 'sso oidc' => ['https://oidc.eu-central-1.amazonaws.com/token'];
+        yield 'imds' => ['http://169.254.169.254/latest/meta-data/iam/security-credentials/'];
+        yield 'ecs task role' => ['http://169.254.170.2/v2/credentials/abc'];
+        yield 'eks pod identity' => ['http://169.254.170.23/v1/credentials'];
+        yield 'china partition sts' => ['https://sts.cn-north-1.amazonaws.com.cn/'];
+    }
+
+    #[DataProvider('provideAwsCredentialHosts')]
+    public function testAwsCredentialHostsBypassRecording(string $url)
+    {
+        $realClient = new MockHttpClient([
+            new JsonMockResponse(['secretAccessKey' => 'super-secret']),
+            new JsonMockResponse(['answer' => 'recorded']),
+        ]);
+        $client = new CassetteHttpClient(new HttpCassette($this->path), $realClient, record: true);
+
+        $client->request('GET', $url)->toArray();
+        $client->request('POST', 'https://bedrock-mantle.eu-central-1.api.aws/anthropic/v1/messages')->toArray();
+
+        $data = json_decode((string) file_get_contents($this->path), true, flags: \JSON_THROW_ON_ERROR);
+        $this->assertCount(1, $data['interactions']);
+        $this->assertStringNotContainsString('super-secret', (string) file_get_contents($this->path));
+    }
+
+    public function testNonCredentialAwsHostsAreStillRecorded()
+    {
+        $realClient = new MockHttpClient([new JsonMockResponse(['answer' => 'recorded'])]);
+        $client = new CassetteHttpClient(new HttpCassette($this->path), $realClient, record: true);
+
+        $client->request('POST', 'https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/chat/completions')->toArray();
+
+        $data = json_decode((string) file_get_contents($this->path), true, flags: \JSON_THROW_ON_ERROR);
+        $this->assertCount(1, $data['interactions']);
+    }
+
     public function testReplaysAutomaticallyWhenCassetteExists()
     {
         $recorder = new HttpCassette($this->path);
@@ -98,6 +202,123 @@ final class CassetteHttpClientTest extends TestCase
 
         $this->expectException(RuntimeException::class);
         $client->request('GET', 'https://example.com')->getContent();
+    }
+
+    public function testReplayThrowsWhenRequestSignatureDiffers()
+    {
+        $recorder = new HttpCassette($this->path);
+        $recorder->record(
+            'POST',
+            self::REQUEST_URL,
+            ['json' => ['model' => self::RECORDED_MODEL]],
+            200,
+            [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+            self::REPLAY_RESPONSE,
+        );
+
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('does not match the recorded request signature');
+
+        $client->request('POST', self::REQUEST_URL, ['json' => ['model' => self::REPLAYED_MODEL]])->getContent();
+    }
+
+    public function testReplayThrowsWhenQuerySignatureDiffers()
+    {
+        $recorder = new HttpCassette($this->path);
+        $recorder->record(
+            self::GET_METHOD,
+            self::REQUEST_URL,
+            ['query' => [self::QUERY_MODEL_KEY => self::RECORDED_MODEL]],
+            200,
+            [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+            self::REPLAY_RESPONSE,
+        );
+
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('does not match the recorded request signature');
+
+        $client->request(self::GET_METHOD, self::REQUEST_URL, ['query' => [self::QUERY_MODEL_KEY => self::REPLAYED_MODEL]])->getContent();
+    }
+
+    public function testReplayThrowsWhenJsonFloatSignatureDiffersFromInteger()
+    {
+        $recorder = new HttpCassette($this->path);
+        $recorder->record(
+            'POST',
+            self::REQUEST_URL,
+            ['json' => [self::TEMPERATURE_KEY => self::RECORDED_TEMPERATURE]],
+            200,
+            [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+            self::REPLAY_RESPONSE,
+        );
+
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('does not match the recorded request signature');
+
+        $client->request('POST', self::REQUEST_URL, ['json' => [self::TEMPERATURE_KEY => self::REPLAYED_TEMPERATURE]])->getContent();
+    }
+
+    public function testReplaysCassetteWithLegacyRequestSignature()
+    {
+        file_put_contents($this->path, json_encode([
+            'interactions' => [
+                [
+                    'request' => [
+                        'method' => self::GET_METHOD,
+                        'url' => self::REQUEST_URL,
+                        'signature' => hash('xxh128', self::GET_METHOD.'|'.self::REQUEST_URL.'|'.json_encode(null)),
+                    ],
+                    'response' => [
+                        'status' => 200,
+                        'headers' => [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+                        'body_format' => 'json',
+                        'body' => self::REPLAY_RESPONSE,
+                    ],
+                ],
+            ],
+        ], \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE)."\n");
+
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+        $this->assertSame(['ok' => true], $client->request(self::GET_METHOD, self::REQUEST_URL)->toArray());
+    }
+
+    public function testReplaysLegacyCassetteWhenJsonBodyOrderDiffers()
+    {
+        $recordedBody = json_encode([self::QUERY_MODEL_KEY => self::RECORDED_MODEL, self::INPUT_KEY => self::INPUT_VALUE], \JSON_THROW_ON_ERROR);
+        file_put_contents($this->path, json_encode([
+            'interactions' => [
+                [
+                    'request' => [
+                        'method' => 'POST',
+                        'url' => self::REQUEST_URL,
+                        'signature' => hash('xxh128', 'POST|'.self::REQUEST_URL.'|'.json_encode($recordedBody)),
+                        'body' => $recordedBody,
+                    ],
+                    'response' => [
+                        'status' => 200,
+                        'headers' => [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+                        'body_format' => 'json',
+                        'body' => self::REPLAY_RESPONSE,
+                    ],
+                ],
+            ],
+        ], \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE)."\n");
+
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+        $this->assertSame(
+            ['ok' => true],
+            $client->request('POST', self::REQUEST_URL, [
+                'body' => json_encode([self::INPUT_KEY => self::INPUT_VALUE, self::QUERY_MODEL_KEY => self::RECORDED_MODEL], \JSON_THROW_ON_ERROR),
+            ])->toArray(),
+        );
     }
 
     public function testRecordRequiresRealClient()
@@ -203,5 +424,243 @@ final class CassetteHttpClientTest extends TestCase
 
         $this->assertInstanceOf(CassetteHttpClient::class, $client);
         $this->assertSame(['ok' => true], $client->request('GET', 'https://example.com')->toArray());
+    }
+
+    public function testMismatchMessageNamesTheDivergentBody()
+    {
+        $recorder = new HttpCassette($this->path);
+        $recorder->record(
+            'POST',
+            self::REQUEST_URL,
+            ['json' => ['model' => self::RECORDED_MODEL]],
+            200,
+            [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+            self::REPLAY_RESPONSE,
+        );
+
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('body differs');
+
+        $client->request('POST', self::REQUEST_URL, ['json' => ['model' => self::REPLAYED_MODEL]])->getContent();
+    }
+
+    public function testMismatchMessageNamesTheDivergentUrl()
+    {
+        $recorder = new HttpCassette($this->path);
+        $recorder->record(
+            self::GET_METHOD,
+            self::REQUEST_URL,
+            [],
+            200,
+            [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+            self::REPLAY_RESPONSE,
+        );
+
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('url differs');
+
+        $client->request(self::GET_METHOD, 'https://example.com/other', [])->getContent();
+    }
+
+    public function testMismatchMessageNamesTheDivergentMethod()
+    {
+        $recorder = new HttpCassette($this->path);
+        $recorder->record(
+            self::GET_METHOD,
+            self::REQUEST_URL,
+            [],
+            200,
+            [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+            self::REPLAY_RESPONSE,
+        );
+
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('method differs');
+
+        $client->request('POST', self::REQUEST_URL, [])->getContent();
+    }
+
+    public function testMismatchMessageNamesTheDivergentQuery()
+    {
+        $recorder = new HttpCassette($this->path);
+        $recorder->record(
+            self::GET_METHOD,
+            self::REQUEST_URL,
+            ['query' => [self::QUERY_MODEL_KEY => self::RECORDED_MODEL]],
+            200,
+            [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+            self::REPLAY_RESPONSE,
+        );
+
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('query differs');
+
+        $client->request(self::GET_METHOD, self::REQUEST_URL, ['query' => [self::QUERY_MODEL_KEY => self::REPLAYED_MODEL]])->getContent();
+    }
+
+    public function testMismatchMessageBlamesTheBodyNotTheQueryWhenAFloatBecomesAnInteger()
+    {
+        $recorder = new HttpCassette($this->path);
+        $recorder->record(
+            'POST',
+            self::REQUEST_URL,
+            ['json' => [self::TEMPERATURE_KEY => self::RECORDED_TEMPERATURE]],
+            200,
+            [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+            self::REPLAY_RESPONSE,
+        );
+
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+        try {
+            $client->request('POST', self::REQUEST_URL, ['json' => [self::TEMPERATURE_KEY => self::REPLAYED_TEMPERATURE]])->getContent();
+            $this->fail('Expected a signature mismatch.');
+        } catch (RuntimeException $e) {
+            // The request carries no query at all, so naming one would send a reader looking in
+            // the wrong place: `save()` preserving the zero fraction is what keeps the recorded
+            // body able to prove it is the part that changed.
+            $this->assertStringContainsString('body differs', $e->getMessage());
+            $this->assertStringNotContainsString('query', $e->getMessage());
+        }
+    }
+
+    public function testRecordedZeroFractionSurvivesTheCassetteRoundTrip()
+    {
+        $recorder = new HttpCassette($this->path);
+        $recorder->record(
+            'POST',
+            self::REQUEST_URL,
+            ['json' => [self::TEMPERATURE_KEY => self::RECORDED_TEMPERATURE]],
+            200,
+            [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+            self::REPLAY_RESPONSE,
+        );
+
+        $this->assertStringContainsString('1.0', file_get_contents($this->path));
+
+        // Replaying the very request that was recorded must match its own stored signature.
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+        $this->assertSame(self::REPLAY_RESPONSE, $client->request('POST', self::REQUEST_URL, ['json' => [self::TEMPERATURE_KEY => self::RECORDED_TEMPERATURE]])->getContent());
+    }
+
+    public function testMismatchMessageNamesTheBodyWhenTheRecordedRequestHadNone()
+    {
+        $recorder = new HttpCassette($this->path);
+        $recorder->record(
+            self::GET_METHOD,
+            self::REQUEST_URL,
+            [],
+            200,
+            [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+            self::REPLAY_RESPONSE,
+        );
+
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+        // A cassette stores no `body` key when none was sent, so an added body is still a body
+        // difference rather than an unknown one.
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('body differs');
+
+        $client->request(self::GET_METHOD, self::REQUEST_URL, ['json' => ['model' => self::REPLAYED_MODEL]])->getContent();
+    }
+
+    public function testMismatchMessageNamesTheBodyWhenTheRecordedBodyIsZero()
+    {
+        $recorder = new HttpCassette($this->path);
+        $recorder->record(
+            'POST',
+            self::REQUEST_URL,
+            ['json' => 0],
+            200,
+            [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+            self::REPLAY_RESPONSE,
+        );
+
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+        // `json_encode(0)` is the falsy string "0"; treating that as an encoding failure would
+        // clear the body and let the elimination branch blame a query this request never had.
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('body differs');
+
+        $client->request('POST', self::REQUEST_URL, ['json' => 1])->getContent();
+    }
+
+    public function testReplaysWhenTheLiveBodyCarriesDataTheCassetteRedacted()
+    {
+        $recorder = new HttpCassette($this->path);
+        $recorder->record(
+            'POST',
+            self::REQUEST_URL,
+            ['json' => [self::INPUT_KEY => 'write to alice@example.com']],
+            200,
+            [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+            self::REPLAY_RESPONSE,
+        );
+
+        // The cassette stores `[redacted-email]`, the live request still carries the real address,
+        // so the raw hashes cannot agree. Without the redacted retry this throws on exactly the
+        // requests redaction was added to protect.
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+        $this->assertSame(
+            self::REPLAY_RESPONSE,
+            $client->request('POST', self::REQUEST_URL, ['json' => [self::INPUT_KEY => 'write to alice@example.com']])->getContent(),
+        );
+    }
+
+    public function testStillThrowsWhenTheBodyChangedBeyondRedaction()
+    {
+        $recorder = new HttpCassette($this->path);
+        $recorder->record(
+            'POST',
+            self::REQUEST_URL,
+            ['json' => [self::INPUT_KEY => 'write to alice@example.com']],
+            200,
+            [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+            self::REPLAY_RESPONSE,
+        );
+
+        // The retry must not become a wildcard: the address is the same, the surrounding prompt is
+        // not, and that is a genuine payload change.
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('body differs');
+
+        $client->request('POST', self::REQUEST_URL, ['json' => [self::INPUT_KEY => 'call alice@example.com']])->getContent();
+    }
+
+    public function testTwoBodiesThatRedactAlikeAreIndistinguishable()
+    {
+        $recorder = new HttpCassette($this->path);
+        $recorder->record(
+            'POST',
+            self::REQUEST_URL,
+            ['json' => [self::INPUT_KEY => 'write to alice@example.com']],
+            200,
+            [self::CONTENT_TYPE_HEADER => [self::JSON_CONTENT_TYPE]],
+            self::REPLAY_RESPONSE,
+        );
+
+        // Documents a consequence rather than a desirable property. Verification is exact only on
+        // the parts redaction leaves alone: the cassette no longer holds what would tell these two
+        // requests apart, so the check cannot either. Asserted here so that changing it is a
+        // deliberate decision and not an accident.
+        $client = new CassetteHttpClient(new HttpCassette($this->path), record: false);
+
+        $this->assertSame(
+            self::REPLAY_RESPONSE,
+            $client->request('POST', self::REQUEST_URL, ['json' => [self::INPUT_KEY => 'write to bob@example.com']])->getContent(),
+        );
     }
 }

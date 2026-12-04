@@ -94,6 +94,42 @@ class PathValidatorTest extends TestCase
         $validator->validate('sample.txt');
     }
 
+    public function testValidateDeniesPhtmlByDefault()
+    {
+        $validator = new PathValidator($this->fixturesPath);
+        $this->expectException(PathSecurityException::class);
+        $this->expectExceptionMessage('Extension "phtml" is not allowed');
+
+        $validator->validate('shell.phtml', mustExist: false);
+    }
+
+    public function testValidateDirectoryContentsThrowsOnDeniedExtension()
+    {
+        $validator = new PathValidator(
+            $this->fixturesPath,
+            deniedExtensions: ['txt'],
+            deniedPatterns: [],
+        );
+        $this->expectException(PathSecurityException::class);
+        $this->expectExceptionMessage('Extension "txt" is not allowed');
+
+        $validator->validateDirectoryContents($this->fixturesPath.'/nested');
+    }
+
+    public function testValidateDirectoryContentsThrowsWhenExtensionNotInAllowedList()
+    {
+        $validator = new PathValidator(
+            $this->fixturesPath,
+            allowedExtensions: ['md'],
+            deniedExtensions: [],
+            deniedPatterns: [],
+        );
+        $this->expectException(PathSecurityException::class);
+        $this->expectExceptionMessage('Extension "txt" is not in the allowed list');
+
+        $validator->validateDirectoryContents($this->fixturesPath.'/nested');
+    }
+
     public function testValidateThrowsOnDeniedPattern()
     {
         $validator = new PathValidator(
@@ -105,6 +141,32 @@ class PathValidatorTest extends TestCase
         $this->expectExceptionMessage('matches denied pattern');
 
         $validator->validate('sample.txt');
+    }
+
+    public function testValidateThrowsOnDeniedBaseRelativePattern()
+    {
+        $validator = new PathValidator(
+            $this->fixturesPath,
+            deniedExtensions: [],
+            deniedPatterns: ['nested/*'],
+        );
+        $this->expectException(PathSecurityException::class);
+        $this->expectExceptionMessage('Path "nested/file.txt" matches denied pattern "nested/*"');
+
+        $validator->validate('nested/file.txt');
+    }
+
+    public function testValidateNewFileThrowsOnDeniedBaseRelativePattern()
+    {
+        $validator = new PathValidator(
+            $this->fixturesPath,
+            deniedExtensions: [],
+            deniedPatterns: ['nested/*.txt'],
+        );
+        $this->expectException(PathSecurityException::class);
+        $this->expectExceptionMessage('Path "nested/newfile.txt" matches denied pattern "nested/*.txt"');
+
+        $validator->validate('nested/newfile.txt', mustExist: false);
     }
 
     public function testValidateNonExistentFileWithMustExistFalse()
@@ -136,6 +198,34 @@ class PathValidatorTest extends TestCase
         $validator = new PathValidator($this->fixturesPath);
 
         $this->assertSame($this->fixturesPath, $validator->getBasePath());
+    }
+
+    public function testGetBasePathAnchorsRelativePathToWorkingDirectory()
+    {
+        $originalWorkingDirectory = getcwd();
+
+        try {
+            chdir($this->fixturesPath.'/nested');
+            $validator = new PathValidator('..');
+            chdir('/');
+
+            $this->assertSame(realpath($this->fixturesPath), $validator->getBasePath());
+            $this->assertSame(realpath($this->fixturesPath.'/sample.txt'), $validator->validate('sample.txt'));
+        } finally {
+            if (false !== $originalWorkingDirectory) {
+                chdir($originalWorkingDirectory);
+            }
+        }
+    }
+
+    public function testConstructWithNonExistentBasePath()
+    {
+        $validator = new PathValidator($this->fixturesPath.'/missing');
+
+        $this->expectException(PathSecurityException::class);
+        $this->expectExceptionMessage('does not exist');
+
+        $validator->validate('sample.txt');
     }
 
     public function testValidateThrowsOnSiblingDirectoryWithSharedPrefix()

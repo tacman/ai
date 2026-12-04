@@ -11,12 +11,15 @@
 
 namespace Symfony\AI\AiBundle\Profiler;
 
+use Symfony\AI\Agent\MessageStore\TraceableMessageStore;
+use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Agent\Toolbox\ToolResult;
 use Symfony\AI\Agent\Toolbox\TraceableToolbox;
 use Symfony\AI\Agent\TraceableAgent;
-use Symfony\AI\Chat\TraceableChat;
-use Symfony\AI\Chat\TraceableMessageStore;
 use Symfony\AI\Platform\Metadata\Metadata;
+use Symfony\AI\Platform\Result\JobResult;
+use Symfony\AI\Platform\Result\ResultInterface;
+use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\ToolCallResult;
 use Symfony\AI\Platform\Result\VectorResult;
 use Symfony\AI\Platform\Tool\Tool;
@@ -32,7 +35,6 @@ use Symfony\Component\HttpKernel\DataCollector\LateDataCollectorInterface;
  *
  * @phpstan-import-type PlatformCallData from TraceablePlatform
  * @phpstan-import-type MessageStoreData from TraceableMessageStore
- * @phpstan-import-type ChatData from TraceableChat
  * @phpstan-import-type AgentData from TraceableAgent
  * @phpstan-import-type StoreData from TraceableStore
  *
@@ -41,7 +43,7 @@ use Symfony\Component\HttpKernel\DataCollector\LateDataCollectorInterface;
  *     input: array<mixed>|string|object,
  *     options: array<string, mixed>,
  *     result: string|iterable<mixed>|object|null,
- *     result_type: 'tool_calls'|'vectors'|'text'|'error',
+ *     result_type: 'tool_calls'|'vectors'|'job'|'text'|'error',
  *     metadata: Metadata,
  *     error?: array{class: class-string, message: string},
  * }
@@ -59,14 +61,14 @@ final class DataCollector extends AbstractDataCollector implements LateDataColle
     private readonly array $toolboxes;
 
     /**
+     * @var ToolboxInterface[]
+     */
+    private readonly array $toolSources;
+
+    /**
      * @var TraceableMessageStore[]
      */
     private readonly array $messageStores;
-
-    /**
-     * @var TraceableChat[]
-     */
-    private readonly array $chats;
 
     /**
      * @var TraceableAgent[]
@@ -81,23 +83,23 @@ final class DataCollector extends AbstractDataCollector implements LateDataColle
     /**
      * @param iterable<TraceablePlatform>     $platforms
      * @param iterable<TraceableToolbox>      $toolboxes
+     * @param iterable<ToolboxInterface>      $toolSources
      * @param iterable<TraceableMessageStore> $messageStores
-     * @param iterable<TraceableChat>         $chats
      * @param iterable<TraceableAgent>        $agents
      * @param iterable<TraceableStore>        $stores
      */
     public function __construct(
         iterable $platforms,
         iterable $toolboxes,
+        iterable $toolSources,
         iterable $messageStores,
-        iterable $chats,
         iterable $agents,
         iterable $stores,
     ) {
         $this->platforms = iterator_to_array($platforms);
         $this->toolboxes = iterator_to_array($toolboxes);
+        $this->toolSources = iterator_to_array($toolSources);
         $this->messageStores = iterator_to_array($messageStores);
-        $this->chats = iterator_to_array($chats);
         $this->agents = iterator_to_array($agents);
         $this->stores = iterator_to_array($stores);
     }
@@ -110,13 +112,19 @@ final class DataCollector extends AbstractDataCollector implements LateDataColle
     public function lateCollect(): void
     {
         $this->data = [
+            'instances' => [
+                'platform' => $this->describeInstances($this->platforms),
+                'toolbox' => $this->describeInstances($this->toolboxes),
+                'message_store' => $this->describeInstances($this->messageStores),
+                'agent' => $this->describeInstances($this->agents),
+                'store' => $this->describeInstances($this->stores),
+            ],
             'tools' => $this->getAllTools(),
-            'platform_calls' => array_merge(...array_map($this->awaitCallResults(...), $this->platforms)),
-            'tool_calls' => array_merge(...array_map(static fn (TraceableToolbox $toolbox) => $toolbox->getCalls(), $this->toolboxes)),
-            'messages' => array_merge(...array_map(static fn (TraceableMessageStore $messageStore): array => $messageStore->getCalls(), $this->messageStores)),
-            'chats' => array_merge(...array_map(static fn (TraceableChat $chat): array => $chat->getCalls(), $this->chats)),
-            'agents' => array_merge(...array_map(static fn (TraceableAgent $agent): array => $agent->getCalls(), $this->agents)),
-            'stores' => array_merge(...array_map(static fn (TraceableStore $store): array => $store->getCalls(), $this->stores)),
+            'platform_calls' => array_merge(...array_values(array_map($this->awaitCallResults(...), $this->platforms))),
+            'tool_calls' => array_merge(...array_values(array_map(static fn (TraceableToolbox $toolbox) => $toolbox->getCalls(), $this->toolboxes))),
+            'messages' => array_merge(...array_values(array_map(static fn (TraceableMessageStore $messageStore): array => $messageStore->getCalls(), $this->messageStores))),
+            'agents' => array_merge(...array_values(array_map(static fn (TraceableAgent $agent): array => $agent->getCalls(), $this->agents))),
+            'stores' => array_merge(...array_values(array_map(static fn (TraceableStore $store): array => $store->getCalls(), $this->stores))),
         ];
     }
 
@@ -136,6 +144,55 @@ final class DataCollector extends AbstractDataCollector implements LateDataColle
     public function getPlatformCalls(): array
     {
         return $this->data['platform_calls'] ?? [];
+    }
+
+    public function hasCalls(): bool
+    {
+        return [] !== $this->getPlatformCalls()
+            || [] !== $this->getToolCalls()
+            || [] !== $this->getAgents()
+            || [] !== $this->getStores()
+            || [] !== $this->getMessages();
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getConfiguredPlatforms(): array
+    {
+        return $this->data['instances']['platform'] ?? [];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getConfiguredToolboxes(): array
+    {
+        return $this->data['instances']['toolbox'] ?? [];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getConfiguredMessageStores(): array
+    {
+        return $this->data['instances']['message_store'] ?? [];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getConfiguredAgents(): array
+    {
+        return $this->data['instances']['agent'] ?? [];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getConfiguredStores(): array
+    {
+        return $this->data['instances']['store'] ?? [];
     }
 
     /**
@@ -163,14 +220,6 @@ final class DataCollector extends AbstractDataCollector implements LateDataColle
     }
 
     /**
-     * @return ChatData[]
-     */
-    public function getChats(): array
-    {
-        return $this->data['chats'] ?? [];
-    }
-
-    /**
      * @return AgentData[]
      */
     public function getAgents(): array
@@ -187,14 +236,29 @@ final class DataCollector extends AbstractDataCollector implements LateDataColle
     }
 
     /**
+     * The indexed tagged iterators key every traceable service by the id of the decorated service.
+     *
+     * @param array<array-key, object> $instances
+     *
+     * @return list<string>
+     */
+    private function describeInstances(array $instances): array
+    {
+        return array_map(\strval(...), array_keys($instances));
+    }
+
+    /**
      * @return Tool[]
      */
     private function getAllTools(): array
     {
         $uniqueTools = [];
 
-        foreach ($this->toolboxes as $toolbox) {
-            foreach ($toolbox->getTools() as $tool) {
+        foreach ($this->toolSources as $toolbox) {
+            // Only what is already listed: describing the setup must not open a connection.
+            $tools = $toolbox instanceof DeferredToolbox ? $toolbox->getLoadedTools() : $toolbox->getTools();
+
+            foreach ($tools as $tool) {
                 $reference = $tool->getReference();
                 $key = $tool->getName().'::'.$reference->getClass().'::'.$reference->getMethod();
 
@@ -222,11 +286,11 @@ final class DataCollector extends AbstractDataCollector implements LateDataColle
                     $call['result'] = $resultCache[$result];
                     $call['result_type'] = 'text';
                 } else {
-                    $content = $result->getContent();
-                    $call['result'] = $content instanceof \Generator ? null : $content;
+                    $call['result'] = $this->unwrapNestedResults($result);
                     $call['result_type'] = match (true) {
                         $result instanceof ToolCallResult => 'tool_calls',
                         $result instanceof VectorResult => 'vectors',
+                        $result instanceof JobResult => 'job',
                         default => 'text',
                     };
                 }
@@ -244,5 +308,30 @@ final class DataCollector extends AbstractDataCollector implements LateDataColle
         }
 
         return $calls;
+    }
+
+    /**
+     * Nested parts carry the raw HTTP response, which cannot be serialized into the profile.
+     */
+    private function unwrapNestedResults(mixed $result): mixed
+    {
+        if ($result instanceof JobResult) {
+            // Jobs have no result yet other than a handle to follow up on.
+            return $result->getContent()->toArray();
+        }
+
+        if ($result instanceof StreamResult) {
+            return null;
+        }
+
+        if ($result instanceof ResultInterface) {
+            return $this->unwrapNestedResults($result->getContent());
+        }
+
+        if (\is_array($result)) {
+            return array_map($this->unwrapNestedResults(...), $result);
+        }
+
+        return $result;
     }
 }

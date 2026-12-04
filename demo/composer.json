@@ -3,60 +3,67 @@
     "description": "Symfony AI Demo Application",
     "license": "MIT",
     "type": "project",
-    "repositories": [
-        {
-            "type": "vcs",
-            "url": "https://github.com/tacman/ai"
-        }
-    ],
     "require": {
         "php": ">=8.4",
         "ext-ctype": "*",
         "ext-gd": "*",
         "ext-iconv": "*",
+        "ext-pdo_pgsql": "*",
         "doctrine/doctrine-bundle": "^3.2",
+        "doctrine/doctrine-migrations-bundle": "^3.4",
+        "doctrine/orm": "^3.4",
         "ecourty/text-chunker": "^1.2",
         "league/commonmark": "^2.7.1",
         "mrmysql/youtube-transcript": "^0.0.5",
         "nyholm/psr7": "^1.8",
         "php-http/discovery": "^1.20",
-        "symfony/ai": "dev-deploy",
-        "symfony/ai-agent": "^0.13",
-        "symfony/ai-bundle": "^0.13",
-        "symfony/ai-chat": "^0.13",
-        "symfony/ai-clock-tool": "^0.13",
-        "symfony/ai-hugging-face-platform": "^0.13",
-        "symfony/ai-mistral-platform": "^0.13",
-        "symfony/ai-open-ai-platform": "^0.13",
-        "symfony/ai-postgres-store": "^0.13",
-        "symfony/ai-similarity-search-tool": "^0.13",
-        "symfony/ai-store": "^0.13",
-        "symfony/ai-wikipedia-tool": "^0.13",
-        "symfony/asset": "^8.1",
-        "symfony/asset-mapper": "^8.1",
-        "symfony/config": "^8.1",
-        "symfony/console": "^8.1",
-        "symfony/dotenv": "^8.1",
+        "symfony/ai-agent": "^1.0",
+        "symfony/ai-bundle": "^1.0",
+        "symfony/ai-cache-message-store": "^1.0",
+        "symfony/ai-clock-tool": "^1.0",
+        "symfony/ai-decision-platform": "^1.0",
+        "symfony/ai-doctrine-store": "^1.0",
+        "symfony/ai-hugging-face-platform": "^1.0",
+        "symfony/ai-mcp-tool": "^1.0",
+        "symfony/ai-mistral-platform": "^1.0",
+        "symfony/ai-models-dev-platform": "^1.0",
+        "symfony/ai-open-ai-platform": "^1.0",
+        "symfony/ai-platform": "^1.0",
+        "symfony/ai-postgres-store": "^1.0",
+        "symfony/ai-session-message-store": "^1.0",
+        "symfony/ai-similarity-search-tool": "^1.0",
+        "symfony/ai-store": "^1.0",
+        "symfony/ai-type-safe-platform": "^1.0",
+        "symfony/ai-wikipedia-tool": "^1.0",
+        "symfony/asset": "^8.2",
+        "symfony/asset-mapper": "^8.2",
+        "symfony/config": "^8.2",
+        "symfony/console": "^8.2",
+        "symfony/css-selector": "^8.2",
+        "symfony/doctrine-messenger": "^8.2",
+        "symfony/dom-crawler": "^8.2",
+        "symfony/dotenv": "^8.2",
         "symfony/flex": "^2.10",
-        "symfony/form": "^8.1",
-        "symfony/framework-bundle": "^8.1",
-        "symfony/http-client": "^8.1",
-        "symfony/mailer": "^8.1",
-        "symfony/mcp-bundle": "^0.13",
-        "symfony/mime": "^8.1",
+        "symfony/form": "^8.2",
+        "symfony/framework-bundle": "^8.2",
+        "symfony/http-client": "^8.2",
+        "symfony/mailer": "^8.2",
+        "symfony/mcp-bundle": "^1.0",
+        "symfony/mercure-bundle": "^0.6.1",
+        "symfony/messenger": "^8.2",
+        "symfony/mime": "^8.2",
         "symfony/models-dev": "*",
         "symfony/monolog-bundle": "^4.0",
-        "symfony/runtime": "^8.1",
-        "symfony/translation": "^8.1",
-        "symfony/tui": "^8.1",
-        "symfony/twig-bundle": "^8.1",
-        "symfony/uid": "^8.1",
+        "symfony/runtime": "^8.2",
+        "symfony/translation": "^8.2",
+        "symfony/tui": "^8.2",
+        "symfony/twig-bundle": "^8.2",
+        "symfony/uid": "^8.2",
         "symfony/ux-dropzone": "^3.0",
         "symfony/ux-icons": "^3.0",
         "symfony/ux-live-component": "^3.0",
         "symfony/ux-turbo": "^3.0",
-        "symfony/ux-typed": "^2.31",
-        "symfony/yaml": "^8.1",
+        "symfony/yaml": "^8.2",
         "tempest/highlight": "^2.26",
         "twig/extra-bundle": "^3.22.1",
         "twig/markdown-extra": "^3.22",
@@ -64,20 +71,22 @@
     },
     "require-dev": {
         "dbrekelmans/bdi": "^1.4",
+        "doctrine/doctrine-fixtures-bundle": "^4.1",
         "phpstan/phpstan": "^2.1",
+        "phpstan/phpstan-doctrine": "^2.0",
         "phpstan/phpstan-strict-rules": "^2.0",
         "phpunit/phpunit": "^12.1",
         "survos/deployment-bundle": "^2.10",
-        "symfony/ai-mate": "^0.13",
-        "symfony/ai-monolog-mate-extension": "^0.13",
-        "symfony/ai-open-responses-platform": "^0.13",
-        "symfony/ai-symfony-mate-extension": "^0.13",
-        "symfony/browser-kit": "^8.1",
+        "symfony/ai-mate": "^1.0",
+        "symfony/ai-monolog-mate-extension": "^1.0",
+        "symfony/ai-open-responses-platform": "^1.0",
+        "symfony/ai-symfony-mate-extension": "^1.0",
+        "symfony/browser-kit": "^8.2",
         "symfony/css-selector": "^8.1",
-        "symfony/debug-bundle": "^8.1",
+        "symfony/debug-bundle": "^8.2",
         "symfony/panther": "^2.4",
-        "symfony/stopwatch": "^8.1",
-        "symfony/web-profiler-bundle": "^8.1"
+        "symfony/stopwatch": "^8.2",
+        "symfony/web-profiler-bundle": "^8.2"
     },
     "replace": {
         "symfony/polyfill-ctype": "*",
@@ -120,7 +129,7 @@
     "extra": {
         "symfony": {
             "allow-contrib": false,
-            "require": "8.1.*"
+            "require": "8.2.*"
         },
         "ai-mate": {
             "extension": false,
@@ -144,5 +153,62 @@
             "assets:install %PUBLIC_DIR%": "symfony-cmd",
             "importmap:install": "symfony-cmd"
         }
-    }
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../src/*",
+            "options": {
+                "symlink": true,
+                "reference": "config",
+                "versions": {
+                    "symfony/ai-agent": "1.0.x-dev",
+                    "symfony/ai-bundle": "1.0.x-dev",
+                    "symfony/ai-mate": "1.0.x-dev",
+                    "symfony/ai-platform": "1.0.x-dev",
+                    "symfony/ai-store": "1.0.x-dev",
+                    "symfony/mcp-bundle": "1.0.x-dev"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "../src/*/src/Bridge/*",
+            "options": {
+                "symlink": true,
+                "reference": "config",
+                "versions": {
+                    "symfony/ai-cache-message-store": "1.0.x-dev",
+                    "symfony/ai-clock-tool": "1.0.x-dev",
+                    "symfony/ai-decision-platform": "1.0.x-dev",
+                    "symfony/ai-doctrine-store": "1.0.x-dev",
+                    "symfony/ai-generic-platform": "1.0.x-dev",
+                    "symfony/ai-hugging-face-platform": "1.0.x-dev",
+                    "symfony/ai-mcp-tool": "1.0.x-dev",
+                    "symfony/ai-mistral-platform": "1.0.x-dev",
+                    "symfony/ai-models-dev-platform": "1.0.x-dev",
+                    "symfony/ai-monolog-mate-extension": "1.0.x-dev",
+                    "symfony/ai-open-ai-platform": "1.0.x-dev",
+                    "symfony/ai-open-responses-platform": "1.0.x-dev",
+                    "symfony/ai-postgres-store": "1.0.x-dev",
+                    "symfony/ai-session-message-store": "1.0.x-dev",
+                    "symfony/ai-similarity-search-tool": "1.0.x-dev",
+                    "symfony/ai-symfony-mate-extension": "1.0.x-dev",
+                    "symfony/ai-type-safe-platform": "1.0.x-dev",
+                    "symfony/ai-wikipedia-tool": "1.0.x-dev"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "../src/mate/composer-plugin",
+            "options": {
+                "symlink": true,
+                "reference": "config",
+                "versions": {
+                    "symfony/ai-mate-composer-plugin": "1.0.x-dev"
+                }
+            }
+        }
+    ]
 }

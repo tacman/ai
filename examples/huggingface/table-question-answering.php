@@ -10,11 +10,10 @@
  */
 
 use Symfony\AI\Platform\Bridge\HuggingFace\Factory;
-use Symfony\AI\Platform\Bridge\HuggingFace\Task;
 
 require_once dirname(__DIR__).'/bootstrap.php';
 
-$platform = Factory::createPlatform(env('HUGGINGFACE_KEY'), httpClient: http_client());
+$platform = Factory::createPlatform(env('HUGGINGFACE_API_KEY'), httpClient: http_client());
 
 $input = [
     'query' => 'select year where city = beijing',
@@ -24,8 +23,6 @@ $input = [
     ],
 ];
 
-$result = $platform->invoke('google/tapas-base-finetuned-wtq', $input, [
-    'task' => Task::TABLE_QUESTION_ANSWERING,
-]);
+$result = $platform->invoke('google/tapas-base-finetuned-wtq', $input);
 
 dump($result->asObject());

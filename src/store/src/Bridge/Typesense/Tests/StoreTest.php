@@ -240,4 +240,49 @@ final class StoreTest extends TestCase
         $store = new Store(new MockHttpClient(), 'test_collection');
         $this->assertFalse($store->supports(HybridQuery::class));
     }
+
+    public function testCountReturnsDocumentCount()
+    {
+        $httpClient = new MockHttpClient([
+            new JsonMockResponse([
+                'name' => 'test',
+                'num_documents' => 42,
+                'fields' => [],
+            ], [
+                'http_code' => 200,
+            ]),
+        ], 'http://127.0.0.1:8108');
+
+        $store = new Store($httpClient, 'test');
+
+        $this->assertSame(42, $store->count());
+        $this->assertSame(1, $httpClient->getRequestsCount());
+    }
+
+    public function testQueryReturnsAsManyHitsAsTheLimit()
+    {
+        $response = new JsonMockResponse(['results' => [['hits' => []]]]);
+        $store = new Store(new MockHttpClient($response), 'test');
+
+        iterator_to_array($store->query(new VectorQuery(new Vector([0.1, 0.2, 0.3])), ['limit' => 20]));
+
+        $body = $response->getRequestOptions()['body'];
+        $this->assertIsString($body);
+        $this->assertSame(['searches' => [[
+            'collection' => 'test',
+            'q' => '*',
+            'vector_query' => '_vectors:([0.1, 0.2, 0.3], k:20)',
+            'per_page' => 20,
+        ]]], json_decode($body, true));
+    }
+
+    public function testQueryThrowsWhenTheLimitExceedsThePageSizeCap()
+    {
+        $store = new Store(new MockHttpClient(), 'test');
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The "limit" option must not exceed 250, 251 given.');
+
+        iterator_to_array($store->query(new VectorQuery(new Vector([0.1, 0.2, 0.3])), ['limit' => 251]));
+    }
 }

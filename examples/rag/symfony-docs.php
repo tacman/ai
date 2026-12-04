@@ -47,11 +47,11 @@ $platform = Factory::createPlatform(env('OPENAI_API_KEY'), http_client());
 $vectorizer = new Vectorizer($platform, 'text-embedding-3-small', logger(), includeText: true);
 $processor = new DocumentProcessor($vectorizer, $store, logger: logger());
 
-$loader = new RstToctreeLoader(maxDepth: (int) env('SYMFONY_DOCS_MAX_DEPTH'));
+$loader = new RstToctreeLoader(maxDepth: 2);
 $indexer = new SourceIndexer($loader, $processor);
 
 output()->writeln('Indexing Symfony docs — this will produce many chunks and use embedding API credits...');
-$indexer->index($docsDir.'/'.env('SYMFONY_DOCS_ENTRY'));
+$indexer->index($docsDir.'/console.rst');
 output()->writeln('<info>Indexing complete.</info>');
 
 // 3. Retrieve
@@ -62,7 +62,7 @@ output()->writeln('');
 output()->writeln(sprintf('Question: <comment>%s</comment>', $question));
 output()->writeln('');
 
-foreach ($retriever->retrieve($question, ['maxItems' => 5]) as $document) {
+foreach ($retriever->retrieve($question, ['limit' => 5]) as $document) {
     $metadata = $document->getMetadata();
     output()->writeln(sprintf(
         '<info>[%.4f]</info> <comment>%s</comment> (%s)',

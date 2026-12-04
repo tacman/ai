@@ -1,6 +1,18 @@
 CHANGELOG
 =========
 
+0.15
+----
+
+* [BC BREAK] Replace the `carbon` result metadata with `impacts` for the environmental impacts
+  reported by Albert, on buffered and streamed results alike
+
+0.14
+----
+
+ * Add the environmental footprint Albert reports next to the token usage as `carbon` result metadata,
+   on buffered and streamed results alike
+
 0.12
 ----
 

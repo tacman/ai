@@ -215,12 +215,13 @@ HELP
         }
 
         $table = new Table($io);
-        $table->setHeaders(['Tool Name', 'Description', 'Handler', 'Extension']);
+        $table->setHeaders(['Tool Name', 'Description', 'Arguments', 'Handler', 'Extension']);
 
         foreach ($tools as $toolName => $toolData) {
             $table->addRow([
                 $toolName,
-                $this->truncate($toolData['description'] ?? '', 50),
+                $toolData['description'] ?? '',
+                $this->formatArguments($toolData['input_schema']),
                 $toolData['handler'],
                 $toolData['extension'],
             ]);
@@ -230,6 +231,9 @@ HELP
 
         $io->newLine();
         $io->text(\sprintf('Total: <info>%d</info> tool(s)', \count($tools)));
+        // tools:call-batch is a command, not a #[MateTool], so it needs a pointer here
+        // rather than a row of its own.
+        $io->text('Need several of these for one question? Run them in a single call with <info>tools:call-batch</info>.');
     }
 
     /**
@@ -237,7 +241,7 @@ HELP
      *
      * @return array{
      *     tools: array<string, ToolData>,
-     *     summary: array{total: int}
+     *     summary: array{total: int, batch_hint: string}
      * }
      */
     private function getArrayResult(array $tools): array
@@ -246,16 +250,46 @@ HELP
             'tools' => $tools,
             'summary' => [
                 'total' => \count($tools),
+                // Mirrors the table footer, so the JSON output carries the same hint.
+                'batch_hint' => 'Several tools needed for one question can be run in a single call with tools:call-batch.',
             ],
         ];
     }
 
-    private function truncate(string $text, int $length): string
+    /**
+     * Renders the schema's parameter names as a compact summary, required ones first and
+     * unmarked, optional ones trailing with a `?` (e.g. `query, path?, limit?`), so the
+     * table conveys the call shape without forcing a separate `tools:inspect`.
+     *
+     * @param array<string, mixed>|null $inputSchema
+     */
+    private function formatArguments(?array $inputSchema): string
     {
-        if (\strlen($text) <= $length) {
-            return $text;
+        if (null === $inputSchema) {
+            return '';
         }
 
-        return substr($text, 0, $length - 3).'...';
+        $properties = $inputSchema['properties'] ?? [];
+        if (!\is_array($properties) || [] === $properties) {
+            return '';
+        }
+
+        $required = $inputSchema['required'] ?? [];
+        \assert(\is_array($required));
+
+        $required = array_flip($required);
+        $optional = [];
+        $names = [];
+
+        foreach (array_keys($properties) as $name) {
+            \assert(\is_string($name));
+            if (isset($required[$name])) {
+                $names[] = $name;
+            } else {
+                $optional[] = $name.'?';
+            }
+        }
+
+        return implode(', ', [...$names, ...$optional]);
     }
 }

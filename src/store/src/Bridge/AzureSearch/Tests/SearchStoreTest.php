@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Vector\NullVector;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Bridge\AzureSearch\SearchStore;
+use Symfony\AI\Store\Bridge\AzureSearch\StoreFactory;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
@@ -153,6 +154,29 @@ final class SearchStoreTest extends TestCase
         $this->assertSame('Second Document', $results[1]->getMetadata()['title']);
     }
 
+    public function testCountReturnsDocumentCount()
+    {
+        $httpClient = new MockHttpClient([
+            new JsonMockResponse([
+                '@odata.count' => 42,
+                'value' => [],
+            ], [
+                'http_code' => 200,
+            ]),
+        ]);
+
+        $store = StoreFactory::create(
+            indexName: 'test-index',
+            endpoint: 'https://test.search.windows.net',
+            apiKey: 'test-api-key',
+            apiVersion: '2023-11-01',
+            httpClient: $httpClient,
+        );
+
+        $this->assertSame(42, $store->count());
+        $this->assertSame(1, $httpClient->getRequestsCount());
+    }
+
     public function testQueryWithCustomVectorFieldName()
     {
         $httpClient = new MockHttpClient([
@@ -188,6 +212,59 @@ final class SearchStoreTest extends TestCase
 
         $this->assertCount(1, $results);
         $this->assertInstanceOf(VectorDocument::class, $results[0]);
+    }
+
+    public function testQuerySendsAnApproximateVectorQueryByDefault()
+    {
+        $httpClient = new MockHttpClient([
+            function (string $method, string $url, array $options): JsonMockResponse {
+                $this->assertSame([
+                    'vectorQueries' => [
+                        [
+                            'kind' => 'vector',
+                            'vector' => [0.1, 0.2, 0.3],
+                            'fields' => 'vector',
+                            'k' => 5,
+                        ],
+                    ],
+                ], json_decode($options['body'], true));
+
+                return new JsonMockResponse(['value' => []]);
+            },
+        ]);
+
+        $store = new SearchStore($httpClient, 'test-index');
+
+        iterator_to_array($store->query(new VectorQuery(new Vector([0.1, 0.2, 0.3]))));
+
+        $this->assertSame(1, $httpClient->getRequestsCount());
+    }
+
+    public function testQueryWithLimitAndExhaustiveOptions()
+    {
+        $httpClient = new MockHttpClient([
+            function (string $method, string $url, array $options): JsonMockResponse {
+                $this->assertSame([
+                    'vectorQueries' => [
+                        [
+                            'kind' => 'vector',
+                            'vector' => [0.1, 0.2, 0.3],
+                            'fields' => 'vector',
+                            'k' => 20,
+                            'exhaustive' => true,
+                        ],
+                    ],
+                ], json_decode($options['body'], true));
+
+                return new JsonMockResponse(['value' => []]);
+            },
+        ]);
+
+        $store = new SearchStore($httpClient, 'test-index');
+
+        iterator_to_array($store->query(new VectorQuery(new Vector([0.1, 0.2, 0.3])), ['limit' => 20, 'exhaustive' => true]));
+
+        $this->assertSame(1, $httpClient->getRequestsCount());
     }
 
     public function testQueryFailure()

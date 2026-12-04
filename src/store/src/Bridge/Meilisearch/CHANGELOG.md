@@ -1,6 +1,17 @@
 CHANGELOG
 =========
 
+1.0
+---
+
+ * Add the `limit` option to `Store::query()`
+ * [BC BREAK] Rename the `embeddingsDimension` argument of `Store` and `StoreFactory` to `dimensions`
+
+0.14
+----
+
+ * Add `count` method
+
 0.11
 ----
 

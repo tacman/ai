@@ -1,0 +1,14 @@
++----------------- Token Usage ------------------+
+| Model                   | mistral-large-latest |
+| Prompt tokens           | 26                   |
+| Completion tokens       | 57                   |
+| Thinking tokens         | n/a                  |
+| Tool tokens             | n/a                  |
+| Cached tokens           | 0                    |
+| Cache creation tokens   | n/a                  |
+| Cache read tokens       | n/a                  |
+| Remaining tokens minute | 399917               |
+| Remaining tokens month  | n/a                  |
+| Remaining tokens        | n/a                  |
+| Total tokens            | 83                   |
++-------------------------+----------------------+

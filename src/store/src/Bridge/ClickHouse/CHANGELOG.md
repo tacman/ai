@@ -1,6 +1,12 @@
 CHANGELOG
 =========
 
+0.14
+----
+
+ * Add `count` method
+ * Introduce a `StoreFactory`
+
 0.4
 ---
 

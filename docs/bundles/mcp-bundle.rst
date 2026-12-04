@@ -3,7 +3,8 @@ MCP Bundle
 
 Symfony integration bundle for `Model Context Protocol`_ using the official MCP SDK `mcp/sdk`_.
 
-Supports MCP capabilities (tools, prompts, resources) as server via HTTP transport and STDIO. Resource templates implementation ready but awaiting MCP SDK support.
+Your application can act as an MCP server that exposes tools, prompts, resources and resource templates,
+and as an MCP client of other MCP servers, both over HTTP or STDIO.
 
 Installation
 ------------
@@ -68,8 +69,8 @@ Tools
 
 Actions that can be executed::
 
-    use Mcp\Capability\Attribute\McpTool;
-    use Mcp\Capability\Attribute\Schema;
+    use Mcp\Server\Capability\Attribute\McpTool;
+    use Mcp\Server\Capability\Attribute\Schema;
 
     class CurrentTimeTool
     {
@@ -83,12 +84,103 @@ Actions that can be executed::
         }
     }
 
+Request Context
+^^^^^^^^^^^^^^^
+
+MCP tools can inject ``Mcp\Server\RequestContext`` to access information
+about the current request and session, or communicate with the MCP client.
+
+::
+
+    namespace App\Mcp;
+
+    use Mcp\Server\Capability\Attribute\McpTool;
+    use Mcp\Server\RequestContext;
+
+    final class ClientInfoTool
+    {
+        #[McpTool(name: 'client-info')]
+        public function getClientInfo(RequestContext $context): string
+        {
+            $context->getClientLogger()->info('Handling client-info tool.');
+
+            return 'Request context is available.';
+        }
+    }
+
+The ``RequestContext`` is created for each request and must not be reused
+between requests.
+
+It provides access to request-specific information through methods such as:
+
+* ``getRequest()`` — the current JSON-RPC request;
+* ``getSession()`` — the current MCP session;
+* ``getClientGateway()`` — the gateway for communicating with the MCP client;
+* ``getClientLogger()`` — a logger for sending log messages to the client.
+
+Use ``RequestContext`` only when a tool needs request- or client-specific
+information. Regular tool arguments should be used for application data.
+
+.. note::
+
+    ``_session`` and ``_request`` are reserved parameter names.
+
+    Do not use ``_session`` or ``_request`` as parameter names for tool
+    arguments. The ``SchemaGenerator`` rejects these names during tool
+    discovery, which can prevent the tool from being registered.
+
+    Use ``RequestContext`` when you need access to the current MCP request
+    or session:
+
+::
+
+        #[McpTool]
+        public function myTool(RequestContext $context): string
+        {
+            // ...
+        }
+
+Securing Tools
+^^^^^^^^^^^^^^
+
+When SecurityBundle is enabled, you can restrict a tool with the ``#[IsGranted]`` attribute, on its method
+or on its class. This also works for the tools of an ``#[AsMcpApp]`` class and for its ``#[AsMcpAppTool]``
+methods::
+
+    use Mcp\Server\Capability\Attribute\McpTool;
+    use Symfony\Component\Security\Http\Attribute\IsGranted;
+
+    class AccountTools
+    {
+        #[McpTool(name: 'delete-account')]
+        #[IsGranted('ROLE_ADMIN')]
+        public function deleteAccount(string $id): void
+        {
+            // ...
+        }
+    }
+
+Symfony checks these attributes before the MCP server handles the HTTP request, as it does for the attributes
+of a controller. When access is denied, the firewall sends the response. Anonymous users get a ``401`` with a
+challenge, and other users get a ``403``. With the ``access_token`` authenticator of Symfony 8.2,
+``#[IsGranted('OAUTH2_SCOPE(accounts:write)')]`` gets the ``insufficient_scope`` challenge that MCP clients
+use to ask the user for more scopes.
+
+``#[IsGranted]`` has no effect on prompts and resources, including the ``ui://`` resource of an MCP App. The
+``#[IsGranted]`` attributes of a parent class are not inherited.
+
+The ``subject`` option of ``#[IsGranted]`` refers to the arguments of the controller, so it can't refer to an
+argument of the tool. The attributes are not checked over the STDIO transport, which has no firewall.
+
+Without SecurityBundle, the container fails to compile when a tool that is exposed over HTTP has an
+``#[IsGranted]`` attribute.
+
 Prompts
 ^^^^^^^
 
 System instructions for AI context::
 
-    use Mcp\Capability\Attribute\McpPrompt;
+    use Mcp\Server\Capability\Attribute\McpPrompt;
 
     class TimePrompts
     {
@@ -106,7 +198,7 @@ Resources
 
 Static data that can be read::
 
-    use Mcp\Capability\Attribute\McpResource;
+    use Mcp\Server\Capability\Attribute\McpResource;
 
     class TimeResource
     {
@@ -124,16 +216,9 @@ Static data that can be read::
 Resource Templates
 ^^^^^^^^^^^^^^^^^^
 
-Dynamic resources with parameters:
+Dynamic resources with parameters::
 
-.. note::
-
-    Resource Templates are not yet functional as the underlying MCP SDK is missing the required handlers.
-    See `MCP SDK issue #9 <https://github.com/modelcontextprotocol/php-sdk/issues/9>`_ for implementation status.
-
-::
-
-    use Mcp\Capability\Attribute\McpResourceTemplate;
+    use Mcp\Server\Capability\Attribute\McpResourceTemplate;
 
     class TimeResourceTemplate
     {
@@ -153,7 +238,7 @@ All capabilities are collected from the service container when it is compiled: t
 reflected once, including the generation of the tool input schemas, and the result is cached in the
 compiled container. Classes that are not registered as services (for example excluded in
 ``services.yaml`` or shipped by a third-party package) must be registered as services to be exposed.
-For fully custom registration logic you can implement ``Mcp\Capability\Registry\Loader\LoaderInterface``;
+For fully custom registration logic you can implement ``Mcp\Server\Capability\Registry\Loader\LoaderInterface``;
 implementations are autoconfigured with the ``mcp.loader`` tag and run when the server is built.
 
 Exposing capabilities
@@ -244,7 +329,7 @@ Access control is plain Symfony security — the routes have distinct, stable pa
             - { path: ^/mcp/editors, roles: ROLE_EDITOR }
 
 Each server gets its own registry, session store and HTTP route (named ``_mcp_endpoint_<name>``), and its
-own services under ``mcp.server.<name>.*``. Autowire a specific server with ``Mcp\Server $editorsServer``.
+own services under ``mcp.server.<name>.*``. Autowire a specific server with ``Mcp\Server\Server $editorsServer``.
 
 .. caution::
 
@@ -257,6 +342,24 @@ own services under ``mcp.server.<name>.*``. Autowire a specific server with ``Mc
 If ``http.path`` is not set, it defaults to ``/mcp/<name>``. That default is always derived from the
 server's name rather than from how many servers exist, so adding a second server can never silently move
 the first one's endpoint.
+
+OAuth 2.1 Authorization
+.......................
+
+MCP clients such as Claude and Cursor expect the server to speak `MCP Authorization
+<https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization>`_: RFC 8414/9728 discovery,
+a ``WWW-Authenticate`` challenge pointing at protected-resource metadata, and dynamic client registration.
+``mcp/sdk`` and the MCP Bundle deliberately stop at being a resource server: validating a bearer token and
+loading the corresponding user is plain Symfony Security, wired like any other firewall.
+
+For the authorization-server role itself, issuing tokens, running consent, registering clients, delegate
+to a dedicated OAuth server rather than hand-rolling one:
+
+- `API Platform's guide <https://api-platform.com/docs/core/mcp/#securing-the-mcp-server-with-oauth2-symfony>`_
+  covers the resource-server side against an external IdP (Keycloak, Auth0, Entra, Okta).
+- `omouren/mcp-oauth-bundle <https://github.com/omouren/mcp-oauth-bundle>`_ layers MCP's discovery, CIMD
+  and resource-bound tokens on top of the MCP Bundle and ``league/oauth2-server-bundle``, for servers that
+  need to run their own authorization server.
 
 Attribute Placement Patterns
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -499,9 +602,10 @@ The HTTP transport uses the MCP SDK's ``StreamableHttpTransport`` which supports
 DNS Rebinding Protection
 ........................
 
-By default, the MCP SDK protects the HTTP transport against DNS rebinding attacks by only
-accepting requests whose ``Origin``/``Host`` header points to ``localhost``. To expose a
-public MCP server, configure the allowed hosts:
+By default, the MCP SDK protects the HTTP transport against DNS rebinding attacks. It accepts
+only requests whose ``Host`` header points to ``localhost``, and a request with an ``Origin``
+header only when it comes from the same origin as the MCP endpoint. To expose a public MCP
+server, configure the allowed hosts:
 
 .. code-block:: yaml
 
@@ -522,11 +626,44 @@ reverse proxy that already validates the ``Host`` header) by setting it to ``fal
                 http:
                     allowed_hosts: false
 
+A browser client on another origin, like the MCP Inspector, sends an ``Origin`` header that
+differs from the MCP endpoint. List the origins to accept, with scheme, host and port:
+
+.. code-block:: yaml
+
+    mcp:
+        servers:
+            default:
+                http:
+                    allowed_origins: ['http://localhost:6274'] # Use ['*'] to accept any origin
+
+The ``Host`` header is still checked against ``allowed_hosts``. ``allowed_origins`` does not add
+CORS headers to the response, so a browser client also needs them from your application, for
+example with NelmioCorsBundle.
+
+Request Body Size
+.................
+
+The HTTP transport rejects, with a ``413`` response, a request body larger than the limit of the SDK.
+Tools that receive files or other big payloads as arguments (base64 adds about a third on top of the
+raw size) can raise the limit per server, in bytes:
+
+.. code-block:: yaml
+
+    mcp:
+        servers:
+            default:
+                http:
+                    max_body_bytes: 20971520 # 20 MiB
+
+PHP's ``post_max_size`` and the limits of the web server or reverse proxy in front of the
+application (like ``client_max_body_size`` on nginx) still apply.
+
 Session Storage
 ...............
 
 The MCP Bundle supports four types of session storage, configured per server. Every server needs its own
-storage — see the caution in `Multiple Servers`_.
+storage — see the caution in `Multiple Servers`_. You can also run a server without sessions.
 
 **File Storage** (default) - Stores sessions on the filesystem:
 
@@ -586,7 +723,9 @@ To use a custom cache backend, you need to configure a PSR-16 cache service in y
 This allows you to store sessions in Redis, a SQL database via Doctrine, or any other PSR-6 cache adapter.
 See the `Symfony Cache documentation`_ for more details on configuring cache pools.
 
-**Framework Storage** - Uses Symfony's ``SessionHandlerInterface`` for session persistence::
+**Framework Storage** - Uses Symfony's ``SessionHandlerInterface`` for session persistence:
+
+.. code-block:: yaml
 
     mcp:
         servers:
@@ -600,6 +739,75 @@ This wraps the configured Symfony session handler (e.g. Redis, database, filesys
 your application uses for HTTP sessions) with a JSON envelope for application-level TTL.
 Expired sessions are cleaned up lazily on read.
 
+**No Sessions** - Serves HTTP clients of the ``initialize`` handshake without a session. Your servers behind
+a load balancer then need no shared store:
+
+.. code-block:: yaml
+
+    mcp:
+        servers:
+            default:
+                session:
+                    store: none
+
+The server answers ``initialize`` without an ``Mcp-Session-Id`` header and answers ``GET`` and ``DELETE``
+requests with HTTP ``405``. What a handler stores in the session is gone after the request.
+
+Handlers can't send requests to the client (elicitation, sampling or roots), and clients can't subscribe to
+resources or set a log level. See `Serving Without Sessions`_ in the SDK documentation for what fails and how.
+This option doesn't change the STDIO transport or the 2026-07-28 revision.
+
+Session Owner
+.............
+
+A session only serves the user that opened it. When a firewall authenticates the request, the bundle passes
+the user identifier to the SDK. If another user sends the same session id, the server answers with HTTP
+``404``, as it does for an unknown session. A session opened without an authenticated user only serves
+requests without one. The user identifier takes precedence over the principal of an SDK access token.
+
+To identify the owner in another way (e.g. by tenant), set the ``mcp.principal`` request attribute to a
+non-empty string. The bundle then ignores the user identifier.
+
+Session Locking
+...............
+
+A client can send several requests of one session at the same time. Each request reads the session,
+changes it and saves it, so one request can overwrite what another one saved. Enable the session lock
+to handle the requests of one session one after the other:
+
+.. code-block:: yaml
+
+    mcp:
+        servers:
+            default:
+                session:
+                    store: file
+                    lock:
+                        enabled: true
+                        timeout: 30 # seconds to wait while another request of the session holds the lock
+
+With the ``file`` store, the lock is a file next to the session files. A ``cache`` or ``framework`` store
+can be shared by several machines, so it needs a lock from the `Symfony Lock component`_. Install
+``symfony/lock`` and pass a ``LockFactory`` service:
+
+.. code-block:: yaml
+
+    mcp:
+        servers:
+            default:
+                session:
+                    store: cache
+                    lock:
+                        enabled: true
+                        factory: 'lock.factory'
+                        ttl: 300 # seconds before the store expires a lock that was not released
+
+Any store other than ``file`` needs the ``factory`` option. Without it, the configuration is rejected.
+
+The ``ttl`` lets the store expire the lock of a worker that died while holding it. The lock is not
+renewed while a handler runs, so set ``ttl`` longer than your longest handler runs. Otherwise another
+request can take the lock before the first one saved the session.
+
 The Modern Era
 ..............
 
@@ -612,8 +820,8 @@ per era, and the HTTP transport classifies every request before anything else lo
 claiming a modern revision goes to the modern dispatcher, the ``initialize`` handshake and its
 session's later requests go to the other. A client picks nothing.
 
-STDIO carries the handshake era alone — it has no per-request envelope to classify — so a server
-configured for both transports simply serves the modern era over HTTP only.
+Over STDIO, the server reads the protocol version from the client's first request and then serves
+that era on the connection.
 
 By default the HTTP endpoint supports every revision the SDK supports and negotiates with the client.
 Narrow the supported revisions through ``protocol_versions``:
@@ -866,7 +1074,14 @@ Failures surface as bundle exceptions naming the client and server:
 ``Symfony\AI\McpBundle\Exception\ExceptionInterface``.
 
 The HTTP transport uses the application's PSR-18 client (``psr18.http_client``, provided by
-``symfony/http-client``) unless the ``http_client`` option points at another service.
+``symfony/http-client``) unless the ``http_client`` option points at another service. The SDK turns off
+redirects on a ``Psr18Client`` of ``symfony/http-client``, so a ``3xx`` response fails with an error that
+names the status and the target. Configure the final URL of the server.
+
+.. warning::
+
+    Other PSR-18 clients (e.g. Guzzle) are used as they are. If such a client follows redirects to another
+    origin, it sends the configured ``headers`` to that origin. Turn off redirects on the client.
 
 Server-initiated Requests
 .........................
@@ -941,6 +1156,7 @@ Configuration
                 http:
                     path: /mcp # HTTP endpoint path (default: /mcp/<name>)
                     allowed_hosts: ['example.com'] # DNS rebinding allowlist; false disables the protection
+                    allowed_origins: ['https://app.example.com'] # Cross-origin clients to accept (default: same origin only)
 
                 # Revisions this server answers for, in either era. Unset (the default) inherits
                 # the SDK's own support. Listing no modern revision refuses the modern era; a
@@ -963,11 +1179,16 @@ Configuration
                     lifetime: 30.0 # Seconds a stream is held; 0 means until the client or runtime ends it
 
                 session: # The handshake era's sessions; the modern era has none
-                    store: file # 'file', 'memory', 'cache' or 'framework' (default: file)
+                    store: file # 'file', 'memory', 'cache', 'framework' or 'none' (default: file)
                     directory: '%kernel.cache_dir%/mcp-sessions/default' # File store (default: cache_dir/mcp-sessions/<name>)
                     cache_pool: 'cache.mcp.sessions' # Cache pool service for the cache store (PSR-16)
-                    prefix: 'mcp-default-' # Key prefix for the cache/framework stores (default: mcp-<name>-)
+                    prefix: 'mcp-default-' # Key prefix for the cache/framework stores and a factory lock (default: mcp-<name>-)
                     ttl: 3600 # Session TTL in seconds (default: 3600)
+                    lock: # Serializes the concurrent requests of one session (default: disabled)
+                        enabled: false
+                        factory: null # LockFactory service id; required for any store but 'file'
+                        timeout: 30.0 # Seconds to wait for a lock held by another request (default: 30)
+                        ttl: 300.0 # Seconds before the store expires a 'factory' lock, ignored by the file lock (default: 300)
 
                 # What this server exposes: service ids, class names, namespace prefixes or '*'.
                 # Required. Either one list for every kind (registry: ['App\Mcp\'], registry: '*')
@@ -1123,17 +1344,17 @@ Available Events
 
 The MCP SDK dispatches the following events when capabilities are registered:
 
-- ``Mcp\Event\ToolListChangedEvent`` - When a tool is registered
-- ``Mcp\Event\ResourceListChangedEvent`` - When a resource is registered
-- ``Mcp\Event\ResourceTemplateListChangedEvent`` - When a resource template is registered
-- ``Mcp\Event\PromptListChangedEvent`` - When a prompt is registered
+- ``Mcp\Server\Event\ToolListChangedEvent`` - When a tool is registered
+- ``Mcp\Server\Event\ResourceListChangedEvent`` - When a resource is registered
+- ``Mcp\Server\Event\ResourceTemplateListChangedEvent`` - When a resource template is registered
+- ``Mcp\Server\Event\PromptListChangedEvent`` - When a prompt is registered
 
 Listening to Events
 ~~~~~~~~~~~~~~~~~~~
 
 You can create event listeners to respond to capability changes::
 
-    use Mcp\Event\ToolListChangedEvent;
+    use Mcp\Server\Event\ToolListChangedEvent;
     use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 
     #[AsEventListener]
@@ -1154,3 +1375,5 @@ The events are simple marker events that notify when lists have changed, but don
 .. _`Claude Desktop`: https://claude.ai/download
 .. _`MCP Server List`: https://modelcontextprotocol.io/examples
 .. _`Symfony Cache documentation`: https://symfony.com/doc/current/components/cache.html
+.. _`Symfony Lock component`: https://symfony.com/doc/current/components/lock.html
+.. _`Serving Without Sessions`: https://github.com/modelcontextprotocol/php-sdk/blob/main/docs/run/sessions.md#serving-without-sessions

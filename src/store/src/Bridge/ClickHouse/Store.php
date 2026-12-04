@@ -15,6 +15,7 @@ use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Platform\Vector\VectorInterface;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\RuntimeException;
 use Symfony\AI\Store\ManagedStoreInterface;
@@ -55,9 +56,16 @@ final class Store implements ManagedStoreInterface, StoreInterface
         $this->execute('POST', 'DROP TABLE IF EXISTS {{ table }}');
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function count(): int
     {
-        if ($documents instanceof VectorDocument) {
+        $result = $this->execute('GET', 'SELECT count() AS cnt FROM {{ table }}')->toArray();
+
+        return (int) ($result['data'][0]['cnt'] ?? 0);
+    }
+
+    public function add(VectorDocumentInterface|array $documents): void
+    {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
@@ -141,7 +149,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
     /**
      * @return array<string, mixed>
      */
-    protected function formatVectorDocument(VectorDocument $document): array
+    protected function formatVectorDocument(VectorDocumentInterface $document): array
     {
         return [
             'id' => $document->getId(),
@@ -169,7 +177,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
             $options['query']['param_'.$key] = $value;
         }
 
-        return $this->httpClient->request($method, '/', $options);
+        return $this->httpClient->request($method, '', $options);
     }
 
     /**
@@ -200,7 +208,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
             ],
         ];
 
-        $response = $this->httpClient->request('POST', '/', $options);
+        $response = $this->httpClient->request('POST', '', $options);
 
         if (200 !== $response->getStatusCode()) {
             $content = $response->getContent(false);

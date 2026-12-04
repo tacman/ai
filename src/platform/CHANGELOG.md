@@ -1,6 +1,48 @@
 CHANGELOG
 =========
 
+1.0
+---
+
+ * Add the status code and the request URL, without its query and credentials, to the message of the exceptions `HttpStatusErrorHandlingTrait` throws
+ * Throw a `BadRequestException` on HTTP 422 in `HttpStatusErrorHandlingTrait` and read the `detail` of FastAPI error bodies, which Mistral sends for validation errors
+ * Add the serving provider to `InvocationEvent` and `ResultEvent`, as `ResultConvertedEvent` and `ResultErrorEvent` already have it, so a listener can attribute these events to the provider serving the call
+ * Stream the string answers of `Test\MockPlatformFactory` word by word when the invocation has the `stream` option
+ * Add a `$phase` argument and `getPhase()` to `Message\Content\Text`, `Result\TextResult` and `Result\Stream\Delta\TextDelta`, so the phase a provider tagged a text with survives into the next turn
+ * Add `Serializer\MessageNormalizer` and `Serializer\MessageBagNormalizer` for persisting messages and message bags losslessly, including ids, metadata and all content types; objects in the metadata keep their type, the platform's token usage and finish reason are handled directly and other objects are handed to the serializer; `addedAt` is derived from the message id instead of the time of normalization
+ * Add `MessageBag::forId()`, taking strings as user messages, and `MessageBag::withId()`
+ * [BC BREAK] Add a conditional return type to `MessageBag::latestAs()`, letting static analysis infer the message class from the given role; custom `MessageInterface` implementations are not returned anymore
+ * Add `Result\CommentaryResult`, `Message\Content\Commentary` and the `Result\Stream\Delta\CommentaryStart`, `CommentaryDelta` and `CommentaryComplete` deltas for narration a model emits next to its answer
+ * Add `ObjectResult::getText()` holding the JSON the model answered with, which `Message::ofAssistant()` maps to text
+ * [BC BREAK] Make `MessageBag` immutable: remove `add()`, `prepend()` and `removeSystemMessage()` in favor of `with()`, `withSystemMessage()` and `withoutSystemMessage()`, `replace()` returns a copy, and copies no longer share their metadata
+ * Add `CachedModelCatalog` decorator that caches the lookups of any `ModelCatalogInterface`, so API-based catalogs (e.g. the Ollama bridge) can persist resolutions across requests
+ * Add `InMemoryModelCatalog` holding a fixed list of models, e.g. to put configured models in front of another catalog with `CompositeModelCatalog`
+ * Add read-only, destructive, idempotent and open-world hints to tool definitions
+
+0.15
+----
+
+ * Remove `Test\InMemoryPlatform` in favor of `Test\MockPlatformFactory::createPlatform()`
+ * Add an optional class argument to `DeferredResult::asObject()`, asserting the structured output is an instance of that class and letting static analysis infer it as the return type
+ * Add `Exception\RetryableExceptionInterface`, implemented by `ServerException` and `RateLimitExceededException`, so a consumer wiring platform calls into a queue with a retry policy can tell a transient failure from a permanent one without enumerating every exception class itself
+ * Add `PlatformOptions::MAX_OUTPUT_TOKENS`, a canonical output token limit that the Anthropic, Bedrock (Claude and Nova), Gemini, Vertex AI, Mistral and generic completions bridges translate to their own field; an explicit provider-specific limit like `max_tokens` still wins, and `Claude` now sets its default of 1000 tokens through the canonical option
+
+0.14
+----
+
+ * Add the Eden AI bridge, covering the gateway's OpenAI-compatible chat and embeddings endpoints and its expert models: OCR, document parsing, text-to-speech, asynchronous speech-to-text, image analysis and image generation
+ * Add the TypeSafe bridge, evaluating typed questions (noul, choice and score) against a state with the Jev models
+ * Add `Result\BatchResult`, `Result\BatchItem` and `Result\BatchItemCase`, the outcome of a batch of requests as one item per request, reached through `DeferredResult::asBatch()`; a successful item carries the ordinary result its request would have produced synchronously, and one without a result states whether it errored or was never sent because the batch was canceled or expired
+ * Add `Capability::REALTIME_SESSION` and `Result\RealtimeSessionResult` for long-lived realtime sessions (ephemeral client credentials for WebRTC/WebSocket voice agents)
+ * Add a `server_tools` option to the Anthropic `ModelClient`, mapping `web_search` and `code_execution` to their versioned Anthropic tool spec, mirroring the Gemini and Vertex AI bridges' name-to-params map shape; unmapped tool names throw instead of being silently forwarded, and the raw `tools` option remains the escape hatch for anything not mapped. The Anthropic `ResultConverter` now merges the `server_tool_use`/`web_search_tool_result` pair of a web search into a single `Result\WebSearchResult` carrying query, id and status, instead of dropping the blocks (or throwing when a response carries only web-search blocks)
+ * Add `Result\Stream\Delta\WebSearchComplete`, emitted once per provider-hosted web search, so a streamed turn carries its searches into `Result\Stream\AssistantMessageStreamListener` and replays them like a buffered one
+ * [BC BREAK] Add `TokenUsage\TokenUsageInterface::getModel()`, reporting the model a provider says consumed the tokens, so a run mixing models (a chat model and an embeddings one, say) can be priced per call; `TokenUsageAggregation::getModel()` answers only when every usage it sums up agrees on a model, and `null` otherwise. `Test\Recording\ResultSerializer` records and replays it alongside the token counts, and a cassette recorded before the field existed still replays
+ * Add the serving provider to `ResultConvertedEvent` and `ResultErrorEvent`, so listeners can attribute a resolved result to the provider that produced it (e.g. to release held capacity)
+ * Verify a replayed HTTP cassette request signature before serving the recorded response
+ * Add an optional `Stopwatch` to `TraceablePlatform`, timing each invocation until its result is converted or its stream is consumed
+ * Add `Test\Replay\BodyRedactor` and redact recorded request bodies in `HttpCassette` by default; replay verification retries against the redacted body, so a cassette recorded before redaction keeps replaying
+ * Add asynchronous job support: providers that answer a request with a job identifier instead of a result now return a `Result\JobResult`, whose `Job\JobHandle` is serializable and can be resolved in another process through the job client of the bridge that started it, which creates the handle including the provider name. The handle also states how long that kind of job may take (`getMaxDuration()`) and how often it is worth asking about it (`getPollInterval()`), so a `Job\JobRunner` waits at the right cadence without the caller knowing the provider; a runner or a single `wait()` call can overrule both, and cap the whole wait to a number of requests with `maxPolls`
+
 0.13
 ----
 

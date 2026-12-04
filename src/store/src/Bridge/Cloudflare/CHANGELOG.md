@@ -1,6 +1,16 @@
 CHANGELOG
 =========
 
+1.0
+---
+
+ * Add the `limit` option to `Store::query()`, up to 50
+
+0.14
+----
+
+ * Add `count` method
+
 0.11
 ----
 

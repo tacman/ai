@@ -18,6 +18,8 @@ use Symfony\AI\Mate\Command\DebugCapabilitiesCommand;
 use Symfony\AI\Mate\Command\DebugExtensionsCommand;
 use Symfony\AI\Mate\Command\DiscoverCommand;
 use Symfony\AI\Mate\Command\InitCommand;
+use Symfony\AI\Mate\Command\ResourcesInspectCommand;
+use Symfony\AI\Mate\Command\ResourcesListCommand;
 use Symfony\AI\Mate\Command\ResourcesReadCommand;
 use Symfony\AI\Mate\Command\SkillsDisableCommand;
 use Symfony\AI\Mate\Command\SkillsEnableCommand;
@@ -27,6 +29,7 @@ use Symfony\AI\Mate\Command\SkillsOverrideCommand;
 use Symfony\AI\Mate\Command\SkillsPruneCommand;
 use Symfony\AI\Mate\Command\SkillsResetCommand;
 use Symfony\AI\Mate\Command\SkillsValidateCommand;
+use Symfony\AI\Mate\Command\ToolsCallBatchCommand;
 use Symfony\AI\Mate\Command\ToolsCallCommand;
 use Symfony\AI\Mate\Command\ToolsInspectCommand;
 use Symfony\AI\Mate\Command\ToolsListCommand;
@@ -91,13 +94,13 @@ return static function (ContainerConfigurator $container): void {
 
         ->set('_build.logger', Logger::class)
             ->private() // To be removed when we compile
-            ->arg('$logFile', $debugLogFile)
+            ->arg('$logFile', '%mate.debug_log_file%')
             ->arg('$fileLogEnabled', $debugFileEnabled)
             ->arg('$debugEnabled', $debugEnabled)
 
         ->set(LoggerInterface::class, Logger::class)
             ->public()
-            ->arg('$logFile', '%mate.root_dir%/%mate.debug_log_file%')
+            ->arg('$logFile', '%mate.debug_log_file%')
             ->arg('$fileLogEnabled', '%mate.debug_file_enabled%')
             ->arg('$debugEnabled', '%mate.debug_enabled%')
             ->alias(Logger::class, LoggerInterface::class)
@@ -166,6 +169,15 @@ return static function (ContainerConfigurator $container): void {
             ->public()
 
         ->set(ToolsCallCommand::class)
+            ->public()
+
+        ->set(ToolsCallBatchCommand::class)
+            ->public()
+
+        ->set(ResourcesListCommand::class)
+            ->public()
+
+        ->set(ResourcesInspectCommand::class)
             ->public()
 
         ->set(ResourcesReadCommand::class)

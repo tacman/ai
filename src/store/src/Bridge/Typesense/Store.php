@@ -15,6 +15,7 @@ use Symfony\AI\Platform\Vector\NullVector;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\RuntimeException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
@@ -33,7 +34,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
         private readonly HttpClientInterface $httpClient,
         private readonly string $collection,
         private readonly string $vectorFieldName = '_vectors',
-        private readonly int $embeddingsDimension = 1536,
+        private readonly int $dimensions = 1536,
     ) {
     }
 
@@ -53,7 +54,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
                 [
                     'name' => $this->vectorFieldName,
                     'type' => 'float[]',
-                    'num_dim' => $this->embeddingsDimension,
+                    'num_dim' => $this->dimensions,
                 ],
                 [
                     'name' => 'metadata',
@@ -63,9 +64,9 @@ final class Store implements ManagedStoreInterface, StoreInterface
         ]);
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function add(VectorDocumentInterface|array $documents): void
     {
-        if ($documents instanceof VectorDocument) {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
@@ -121,19 +122,28 @@ final class Store implements ManagedStoreInterface, StoreInterface
 
         $vector = $query->getVector();
 
-        $k = $options['k'] ?? 10;
+        $k = $options['limit'] ?? 10;
         if (!\is_int($k)) {
-            throw new InvalidArgumentException('The "k" option must be an integer.');
+            throw new InvalidArgumentException('The "limit" option must be an integer.');
+        }
+
+        // the hits are capped by "per_page", which defaults to 10 and can't exceed 250
+        if ($k > 250) {
+            throw new InvalidArgumentException(\sprintf('The "limit" option must not exceed 250, %d given.', $k));
+        }
+
+        $search = [
+            'collection' => $this->collection,
+            'q' => '*',
+            'vector_query' => \sprintf('%s:([%s], k:%d)', $this->vectorFieldName, implode(', ', $vector->getData()), $k),
+        ];
+
+        if (isset($options['limit'])) {
+            $search['per_page'] = $k;
         }
 
         $documents = $this->request('POST', 'multi_search', [
-            'searches' => [
-                [
-                    'collection' => $this->collection,
-                    'q' => '*',
-                    'vector_query' => \sprintf('%s:([%s], k:%d)', $this->vectorFieldName, implode(', ', $vector->getData()), $k),
-                ],
-            ],
+            'searches' => [$search],
         ]);
 
         $results = $documents['results'] ?? null;
@@ -165,6 +175,18 @@ final class Store implements ManagedStoreInterface, StoreInterface
         $this->request('DELETE', \sprintf('collections/%s', $this->collection), []);
     }
 
+    public function count(): int
+    {
+        $result = $this->request('GET', \sprintf('collections/%s', $this->collection), []);
+
+        $count = $result['num_documents'] ?? null;
+        if (!\is_int($count)) {
+            return 0;
+        }
+
+        return max(0, $count);
+    }
+
     /**
      * @param array<string, mixed> $payload
      *
@@ -182,7 +204,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
     /**
      * @return array<string, mixed>
      */
-    private function convertToIndexableArray(VectorDocument $document): array
+    private function convertToIndexableArray(VectorDocumentInterface $document): array
     {
         return [
             'id' => $document->getId(),
@@ -194,7 +216,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
     /**
      * @param array<mixed> $data
      */
-    private function convertToVectorDocument(array $data): VectorDocument
+    private function convertToVectorDocument(array $data): VectorDocumentInterface
     {
         $document = $data['document'] ?? throw new InvalidArgumentException('Missing "document" field in the document data.');
         if (!\is_array($document)) {

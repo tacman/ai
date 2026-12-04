@@ -1,6 +1,16 @@
 CHANGELOG
 =========
 
+1.0
+---
+
+ * [BC BREAK] Rename the `maxItems` option of `Store::query()` to `limit`
+
+0.14
+----
+
+ * Add `count` method
+
 0.7
 ---
 

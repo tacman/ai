@@ -14,6 +14,7 @@ namespace Symfony\AI\Store\Bridge\Supabase;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\RuntimeException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
@@ -40,26 +41,21 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  */
 final class Store implements StoreInterface
 {
-    private readonly string $endpoint;
-
     /**
-     * @param string $endpoint URL of the Supabase instance, with or without a trailing slash
+     * @param HttpClientInterface $httpClient HTTP client scoped to the Supabase instance, see {@see StoreFactory}
      */
     public function __construct(
         private readonly HttpClientInterface $httpClient,
-        string $endpoint,
-        private readonly string $apiKey,
         private readonly string $table = 'documents',
         private readonly string $vectorFieldName = 'embedding',
-        private readonly int $vectorDimension = 1536,
+        private readonly int $dimensions = 1536,
         private readonly string $functionName = 'match_documents',
     ) {
-        $this->endpoint = rtrim($endpoint, '/');
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function add(VectorDocumentInterface|array $documents): void
     {
-        if ($documents instanceof VectorDocument) {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
@@ -70,7 +66,7 @@ final class Store implements StoreInterface
         $rows = [];
 
         foreach ($documents as $document) {
-            if (\count($document->getVector()->getData()) !== $this->vectorDimension) {
+            if (\count($document->getVector()->getData()) !== $this->dimensions) {
                 continue;
             }
 
@@ -86,7 +82,7 @@ final class Store implements StoreInterface
         foreach (array_chunk($rows, $chunkSize) as $chunk) {
             $response = $this->httpClient->request(
                 'POST',
-                \sprintf('%s/rest/v1/%s', $this->endpoint, $this->table),
+                \sprintf('rest/v1/%s', $this->table),
                 [
                     'headers' => $this->getHeaders() + ['Prefer' => 'resolution=merge-duplicates'],
                     'json' => $chunk,
@@ -118,7 +114,7 @@ final class Store implements StoreInterface
 
             $response = $this->httpClient->request(
                 'DELETE',
-                \sprintf('%s/rest/v1/%s', $this->endpoint, $this->table),
+                \sprintf('rest/v1/%s', $this->table),
                 [
                     'headers' => $this->getHeaders(),
                     'query' => [
@@ -139,7 +135,7 @@ final class Store implements StoreInterface
         // every other one binds it as the string "null" - which fails to cast on a uuid or bigint id.
         $response = $this->httpClient->request(
             'DELETE',
-            \sprintf('%s/rest/v1/%s', $this->endpoint, $this->table),
+            \sprintf('rest/v1/%s', $this->table),
             [
                 'headers' => $this->getHeaders(),
                 'query' => [
@@ -160,7 +156,6 @@ final class Store implements StoreInterface
 
     /**
      * @param array{
-     *      max_items?: int,
      *      limit?: int,
      *      min_score?: float
      *  } $options
@@ -172,16 +167,16 @@ final class Store implements StoreInterface
         }
 
         $vector = $query->getVector();
-        if (\count($vector->getData()) !== $this->vectorDimension) {
-            throw new InvalidArgumentException("Vector dimension mismatch: expected {$this->vectorDimension}.");
+        if (\count($vector->getData()) !== $this->dimensions) {
+            throw new InvalidArgumentException("Vector dimension mismatch: expected {$this->dimensions}.");
         }
 
-        $matchCount = $options['max_items'] ?? ($options['limit'] ?? 10);
+        $matchCount = $options['limit'] ?? 10;
         $threshold = $options['min_score'] ?? 0.0;
 
         $response = $this->httpClient->request(
             'POST',
-            \sprintf('%s/rest/v1/rpc/%s', $this->endpoint, $this->functionName),
+            \sprintf('rest/v1/rpc/%s', $this->functionName),
             [
                 'headers' => $this->getHeaders(),
                 'json' => [
@@ -215,14 +210,33 @@ final class Store implements StoreInterface
         }
     }
 
+    public function count(): int
+    {
+        $response = $this->httpClient->request(
+            'GET',
+            \sprintf('rest/v1/%s?select=count', $this->table),
+            [
+                'headers' => [
+                    'Prefer' => 'count=exact',
+                ],
+            ]
+        );
+
+        $countHeader = $response->getHeaders()['content-range'][0] ?? '';
+
+        if (preg_match('/\/(\d+)$/', $countHeader, $matches)) {
+            return (int) $matches[1];
+        }
+
+        return 0;
+    }
+
     /**
      * @return array<string, string>
      */
     private function getHeaders(): array
     {
         return [
-            'apikey' => $this->apiKey,
-            'Authorization' => 'Bearer '.$this->apiKey,
             'Content-Type' => 'application/json',
         ];
     }

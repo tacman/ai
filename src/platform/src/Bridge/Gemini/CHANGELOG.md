@@ -1,6 +1,16 @@
 CHANGELOG
 =========
 
+0.15
+----
+
+ * Add support for the `service_tier` option
+
+0.14
+----
+
+ * Add model information to token usage extraction
+
 0.13
 ----
 

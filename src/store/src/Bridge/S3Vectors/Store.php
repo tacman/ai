@@ -19,6 +19,7 @@ use AsyncAws\S3Vectors\ValueObject\VectorDataMemberFloat32;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
 use Symfony\AI\Store\ManagedStoreInterface;
@@ -37,31 +38,31 @@ final class Store implements ManagedStoreInterface, StoreInterface
     private const DELETE_MAX_KEYS = 500;
 
     /**
-     * @param array<string, mixed> $filter
+     * @param array<string, mixed>                $filter
+     * @param DistanceMetric::*                   $metric
+     * @param DataType::*                         $dataType
+     * @param array<string, array<string, mixed>> $metadataConfiguration
+     * @param array<string, string>               $tags
      */
     public function __construct(
         private readonly S3VectorsClient $client,
         private readonly string $vectorBucketName,
         private readonly string $indexName,
         private readonly array $filter = [],
-        private readonly int $topK = 3,
+        private readonly int $limit = 3,
+        private readonly int $dimensions = 1536,
+        private readonly string $metric = DistanceMetric::COSINE,
+        private readonly string $dataType = DataType::FLOAT_32,
+        private readonly array $metadataConfiguration = [],
+        private readonly ?string $kmsKeyId = null,
+        private readonly array $tags = [],
     ) {
     }
 
-    /**
-     * @param array{
-     *     dimension?: positive-int,
-     *     distanceMetric?: DistanceMetric::*,
-     *     dataType?: DataType::*,
-     *     metadata?: array<string, array<string, mixed>>,
-     *     encryption?: array{kmsKeyId?: string},
-     *     tags?: array<string, string>,
-     * } $options
-     */
     public function setup(array $options = []): void
     {
-        if (!isset($options['dimension'])) {
-            throw new InvalidArgumentException('The "dimension" option is required.');
+        if ([] !== $options) {
+            throw new InvalidArgumentException('No supported options.');
         }
 
         // Create vector bucket if it doesn't exist
@@ -74,14 +75,14 @@ final class Store implements ManagedStoreInterface, StoreInterface
                 'vectorBucketName' => $this->vectorBucketName,
             ];
 
-            if (isset($options['encryption']['kmsKeyId'])) {
+            if (null !== $this->kmsKeyId) {
                 $bucketInput['encryptionConfiguration'] = [
-                    'kmsKeyId' => $options['encryption']['kmsKeyId'],
+                    'kmsKeyId' => $this->kmsKeyId,
                 ];
             }
 
-            if (isset($options['tags'])) {
-                $bucketInput['tags'] = $options['tags'];
+            if ([] !== $this->tags) {
+                $bucketInput['tags'] = $this->tags;
             }
 
             $this->client->createVectorBucket($bucketInput);
@@ -91,23 +92,23 @@ final class Store implements ManagedStoreInterface, StoreInterface
         $indexInput = [
             'vectorBucketName' => $this->vectorBucketName,
             'indexName' => $this->indexName,
-            'dimension' => $options['dimension'],
-            'distanceMetric' => $options['distanceMetric'] ?? DistanceMetric::COSINE,
-            'dataType' => $options['dataType'] ?? DataType::FLOAT_32,
+            'dimension' => $this->dimensions,
+            'distanceMetric' => $this->metric,
+            'dataType' => $this->dataType,
         ];
 
-        if (isset($options['metadata'])) {
-            $indexInput['metadataConfiguration'] = $options['metadata'];
+        if ([] !== $this->metadataConfiguration) {
+            $indexInput['metadataConfiguration'] = $this->metadataConfiguration;
         }
 
-        if (isset($options['encryption']['kmsKeyId'])) {
+        if (null !== $this->kmsKeyId) {
             $indexInput['encryptionConfiguration'] = [
-                'kmsKeyId' => $options['encryption']['kmsKeyId'],
+                'kmsKeyId' => $this->kmsKeyId,
             ];
         }
 
-        if (isset($options['tags'])) {
-            $indexInput['tags'] = $options['tags'];
+        if ([] !== $this->tags) {
+            $indexInput['tags'] = $this->tags;
         }
 
         $this->client->createIndex($indexInput);
@@ -118,9 +119,9 @@ final class Store implements ManagedStoreInterface, StoreInterface
         return VectorQuery::class === $queryClass;
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function add(VectorDocumentInterface|array $documents): void
     {
-        if ($documents instanceof VectorDocument) {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
@@ -210,7 +211,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
     /**
      * @param array{
      *     filter?: array<string, mixed>,
-     *     topK?: int,
+     *     limit?: int,
      *     returnMetadata?: bool,
      *     returnDistance?: bool,
      * } $options
@@ -225,7 +226,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
             'vectorBucketName' => $this->vectorBucketName,
             'indexName' => $this->indexName,
             'queryVector' => new VectorDataMemberFloat32(['float32' => $query->getVector()->getData()]),
-            'topK' => $options['topK'] ?? $this->topK,
+            'topK' => $options['limit'] ?? $this->limit,
             'filter' => $options['filter'] ?? $this->filter,
             'returnMetadata' => $options['returnMetadata'] ?? true,
             'returnDistance' => $options['returnDistance'] ?? true,
@@ -249,16 +250,19 @@ final class Store implements ManagedStoreInterface, StoreInterface
 
     public function drop(array $options = []): void
     {
-        // Delete index first
+        // The bucket can hold the indexes of other stores, setup() only creates it when missing
         $this->client->deleteIndex([
             'vectorBucketName' => $this->vectorBucketName,
             'indexName' => $this->indexName,
         ]);
+    }
 
-        // Then delete the bucket
-        $this->client->deleteVectorBucket([
+    public function count(): int
+    {
+        return iterator_count($this->client->listVectors([
             'vectorBucketName' => $this->vectorBucketName,
-        ]);
+            'indexName' => $this->indexName,
+        ])->getVectors());
     }
 
     /**

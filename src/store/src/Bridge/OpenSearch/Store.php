@@ -15,6 +15,7 @@ use Symfony\AI\Platform\Vector\NullVector;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\RuntimeException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
@@ -29,25 +30,25 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  */
 final class Store implements ManagedStoreInterface, StoreInterface
 {
-    private readonly string $endpoint;
-
     /**
-     * @param string $endpoint URL of the OpenSearch instance, with or without a trailing slash
+     * @param HttpClientInterface $httpClient HTTP client scoped to the OpenSearch instance, see {@see StoreFactory}
      */
     public function __construct(
         private readonly HttpClientInterface $httpClient,
-        string $endpoint,
         private readonly string $indexName,
         private readonly string $vectorsField = '_vectors',
         private readonly int $dimensions = 1536,
-        private readonly string $spaceType = 'l2',
+        private readonly string $metric = 'l2',
     ) {
-        $this->endpoint = rtrim($endpoint, '/');
     }
 
     public function setup(array $options = []): void
     {
-        $indexExistResponse = $this->httpClient->request('HEAD', \sprintf('%s/%s', $this->endpoint, $this->indexName));
+        if ([] !== $options) {
+            throw new InvalidArgumentException('No supported options.');
+        }
+
+        $indexExistResponse = $this->httpClient->request('HEAD', $this->indexName);
 
         if (200 === $indexExistResponse->getStatusCode()) {
             return;
@@ -61,8 +62,8 @@ final class Store implements ManagedStoreInterface, StoreInterface
                 'properties' => [
                     $this->vectorsField => [
                         'type' => 'knn_vector',
-                        'dimension' => $options['dimensions'] ?? $this->dimensions,
-                        'space_type' => $options['space_type'] ?? $this->spaceType,
+                        'dimension' => $this->dimensions,
+                        'space_type' => $this->metric,
                     ],
                 ],
             ],
@@ -71,7 +72,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
 
     public function drop(array $options = []): void
     {
-        $indexExistResponse = $this->httpClient->request('HEAD', \sprintf('%s/%s', $this->endpoint, $this->indexName));
+        $indexExistResponse = $this->httpClient->request('HEAD', $this->indexName);
 
         if (404 === $indexExistResponse->getStatusCode()) {
             throw new InvalidArgumentException(\sprintf('The index "%s" does not exist.', $this->indexName));
@@ -80,29 +81,38 @@ final class Store implements ManagedStoreInterface, StoreInterface
         $this->request('DELETE', $this->indexName);
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function count(): int
     {
-        if ($documents instanceof VectorDocument) {
+        $result = $this->request('GET', \sprintf('%s/_count', $this->indexName));
+
+        return $result['count'] ?? 0;
+    }
+
+    public function add(VectorDocumentInterface|array $documents): void
+    {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
-        $documentToIndex = fn (VectorDocument $document): array => [
+        $documentToIndex = fn (VectorDocumentInterface $document): array => [
             'index' => [
                 '_index' => $this->indexName,
                 '_id' => $document->getId(),
             ],
         ];
 
-        $documentToPayload = fn (VectorDocument $document): array => [
+        $documentToPayload = fn (VectorDocumentInterface $document): array => [
             $this->vectorsField => $document->getVector()->getData(),
             'metadata' => json_encode($document->getMetadata()->getArrayCopy()),
         ];
 
-        $this->request('POST', '_bulk', static function () use ($documents, $documentToIndex, $documentToPayload) {
+        $result = $this->request('POST', '_bulk', static function () use ($documents, $documentToIndex, $documentToPayload) {
             foreach ($documents as $document) {
                 yield json_encode($documentToIndex($document)).\PHP_EOL.json_encode($documentToPayload($document)).\PHP_EOL;
             }
         });
+
+        $this->assertBulkSucceeded($result);
     }
 
     public function remove(string|array $ids, array $options = []): void
@@ -115,7 +125,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
             return;
         }
 
-        $this->request('POST', '_bulk', function () use ($ids) {
+        $result = $this->request('POST', '_bulk', function () use ($ids) {
             foreach ($ids as $id) {
                 yield json_encode([
                     'delete' => [
@@ -125,6 +135,8 @@ final class Store implements ManagedStoreInterface, StoreInterface
                 ]).\PHP_EOL;
             }
         });
+
+        $this->assertBulkSucceeded($result);
     }
 
     public function clear(array $options = []): void
@@ -148,20 +160,28 @@ final class Store implements ManagedStoreInterface, StoreInterface
         return VectorQuery::class === $queryClass;
     }
 
+    /**
+     * @param array{
+     *     limit?: positive-int,
+     *     k?: positive-int,
+     * } $options The "k" option sets the number of neighbors searched per shard and defaults to "limit"
+     */
     public function query(QueryInterface $query, array $options = []): iterable
     {
         if (!$query instanceof VectorQuery) {
             throw new UnsupportedQueryTypeException($query::class, $this);
         }
 
+        $limit = $options['limit'] ?? 100;
+
         $vector = $query->getVector();
         $documents = $this->request('POST', \sprintf('%s/_search', $this->indexName), [
-            'size' => $options['size'] ?? 100,
+            'size' => $limit,
             'query' => [
                 'knn' => [
                     $this->vectorsField => [
                         'vector' => $vector->getData(),
-                        'k' => $options['k'] ?? 100,
+                        'k' => $options['k'] ?? $limit,
                     ],
                 ],
             ],
@@ -194,9 +214,49 @@ final class Store implements ManagedStoreInterface, StoreInterface
             ];
         }
 
-        $response = $this->httpClient->request($method, \sprintf('%s/%s', $this->endpoint, $path), $finalOptions);
+        $response = $this->httpClient->request($method, $path, $finalOptions);
 
         return $response->toArray();
+    }
+
+    /**
+     * A bulk request is answered with 200 even when individual operations failed.
+     *
+     * @param array{
+     *     errors?: bool,
+     *     items?: list<array<string, array{
+     *         _id?: string,
+     *         error?: array{type?: string, reason?: string, caused_by?: array{type?: string, reason?: string}},
+     *     }>>,
+     * } $result
+     */
+    private function assertBulkSucceeded(array $result): void
+    {
+        if (true !== ($result['errors'] ?? false)) {
+            return;
+        }
+
+        $items = $result['items'] ?? [];
+        $failures = [];
+        foreach ($items as $item) {
+            $operation = current($item);
+            if (false !== $operation && isset($operation['error'])) {
+                $failures[] = $operation;
+            }
+        }
+
+        $message = \sprintf('Failed to process %d of %d bulk operation(s) on the "%s" index', \count($failures), \count($items), $this->indexName);
+
+        if ([] !== $failures) {
+            $error = $failures[0]['error'];
+            $message .= \sprintf(', first error for document "%s": [%s] %s', $failures[0]['_id'] ?? '', $error['type'] ?? 'unknown', $error['reason'] ?? 'no reason given');
+
+            if (isset($error['caused_by'])) {
+                $message .= \sprintf(' (caused by [%s] %s)', $error['caused_by']['type'] ?? 'unknown', $error['caused_by']['reason'] ?? 'no reason given');
+            }
+        }
+
+        throw new RuntimeException($message);
     }
 
     /**
@@ -206,7 +266,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
      *     '_score': float,
      * } $document
      */
-    private function convertToVectorDocument(array $document): VectorDocument
+    private function convertToVectorDocument(array $document): VectorDocumentInterface
     {
         $id = $document['_id'] ?? throw new InvalidArgumentException('Missing "_id" field in the document data.');
 

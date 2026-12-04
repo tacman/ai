@@ -1,0 +1,17 @@
+Initial object state:
+Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\City {
+  +name: "Berlin"
+  +population: null
+  +country: null
+  +mayor: null
+}
+
+Populated object state:
+Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\City {
+  +name: "Berlin"
+  +population: 3748148
+  +country: "Germany"
+  +mayor: "Franziska Giffey"
+}
+
+Object identity preserved: true

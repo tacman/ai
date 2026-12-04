@@ -22,7 +22,7 @@ require_once dirname(__DIR__).'/bootstrap.php';
 // only if the whole assistant turn comes back, carried as the signature of a Thinking part.
 $platform = Factory::createPlatform(env('OPENAI_API_KEY'), http_client());
 
-$toolbox = new Toolbox([new Clock()], logger: logger());
+$toolbox = new Toolbox([new Clock(clock())], logger: logger());
 $agent = new Agent($platform, 'gpt-5-mini', toolbox: $toolbox);
 
 $options = [
@@ -35,18 +35,12 @@ $messages = new MessageBag(
     Message::forSystem('You are a helpful assistant.'),
 );
 
-$messages->add(Message::ofUser('What time is it right now?'));
-$execution = $agent->call($messages, $options);
+$execution = $agent->call($messages->with(Message::ofUser('What time is it right now?')), $options);
 
-$assistant = Message::ofAssistant($execution->getResult());
-output()->writeln('<info>Turn 1:</info> '.$assistant->asText());
-$messages->add($assistant);
+output()->writeln('<info>Turn 1:</info> '.$execution->asText());
 
-$messages->add(Message::ofUser('What did I just ask you?'));
-$execution = $agent->call($messages, $options);
+$execution = $agent->call($execution->getMessages()->with(Message::ofUser('What did I just ask you?')), $options);
 
-$assistant = Message::ofAssistant($execution->getResult());
-output()->writeln('<info>Turn 2:</info> '.$assistant->asText());
-$messages->add($assistant);
+output()->writeln('<info>Turn 2:</info> '.$execution->asText());
 
-print_conversation_shape($messages);
+print_conversation_shape($execution->getMessages());

@@ -13,6 +13,7 @@ namespace Symfony\AI\Mate\ComposerPlugin;
 
 use Composer\Composer;
 use Composer\EventDispatcher\EventSubscriberInterface;
+use Composer\Factory;
 use Composer\IO\IOInterface;
 use Composer\Plugin\PluginInterface;
 use Composer\Script\Event;
@@ -58,7 +59,9 @@ final class MatePlugin implements PluginInterface, EventSubscriberInterface
 
     public function onPostInstallOrUpdate(Event $event): void
     {
-        $rootDir = getcwd();
+        // vendor-dir may lie outside the project and InstalledVersions describes Composer itself in a run.
+        $composerFile = Factory::getComposerFile();
+        $rootDir = \dirname(realpath($composerFile) ?: $composerFile);
         $extensionsFile = $rootDir.'/mate/extensions.php';
 
         if (!file_exists($extensionsFile)) {

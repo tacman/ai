@@ -16,7 +16,7 @@ use Symfony\AI\Fixtures\Movies;
 use Symfony\AI\Platform\Bridge\Ollama\Factory;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
-use Symfony\AI\Store\Bridge\Supabase\Store;
+use Symfony\AI\Store\Bridge\Supabase\StoreFactory;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\TextDocument;
 use Symfony\AI\Store\Document\Vectorizer;
@@ -27,14 +27,14 @@ use Symfony\Component\Uid\Uuid;
 
 require_once dirname(__DIR__).'/bootstrap.php';
 
-$store = new Store(
-    httpClient: http_client(),
+$store = StoreFactory::create(
     endpoint: env('SUPABASE_URL'),
     apiKey: env('SUPABASE_API_KEY'),
-    table: env('SUPABASE_TABLE'),
-    vectorFieldName: env('SUPABASE_VECTOR_FIELD'),
-    vectorDimension: (int) env('SUPABASE_VECTOR_DIMENSION'),
-    functionName: env('SUPABASE_MATCH_FUNCTION'),
+    httpClient: http_client(),
+    table: 'documents',
+    vectorFieldName: 'embedding',
+    dimensions: 768,
+    functionName: 'match_documents',
 );
 
 $documents = [];
@@ -47,16 +47,16 @@ foreach (Movies::all() as $movie) {
     );
 }
 
-$platform = Factory::createPlatform(env('OLLAMA_HOST_URL'), httpClient: http_client());
+$platform = Factory::createPlatform('http://localhost:11434', httpClient: http_client());
 
-$vectorizer = new Vectorizer($platform, env('OLLAMA_EMBEDDINGS'));
+$vectorizer = new Vectorizer($platform, 'nomic-embed-text');
 $indexer = new DocumentIndexer(new DocumentProcessor($vectorizer, $store, logger: logger()));
 $indexer->index($documents);
 
 $retriever = new Retriever($store, $vectorizer);
 $similaritySearch = new SimilaritySearch($retriever);
 $toolbox = new Toolbox([$similaritySearch], logger: logger());
-$agent = new Agent($platform, env('OLLAMA_LLM'), toolbox: $toolbox);
+$agent = new Agent($platform, 'llama3.2', toolbox: $toolbox);
 
 $messages = new MessageBag(
     Message::forSystem('Please answer all user questions only using SimilaritySearch function.'),

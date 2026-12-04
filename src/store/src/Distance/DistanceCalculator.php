@@ -11,8 +11,8 @@
 
 namespace Symfony\AI\Store\Distance;
 
-use Symfony\AI\Platform\Vector\Vector;
-use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Platform\Vector\VectorInterface;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 
 /**
  * @author Guillaume Loulier <personal@guillaumeloulier.fr>
@@ -20,7 +20,7 @@ use Symfony\AI\Store\Document\VectorDocument;
 final class DistanceCalculator
 {
     /**
-     * @param positive-int $batchSize when set alongside $maxItems in {@see self::calculate()}, documents are scored in chunks of this size
+     * @param positive-int $batchSize when set alongside $limit in {@see self::calculate()}, documents are scored in chunks of this size
      */
     public function __construct(
         private readonly DistanceStrategy $strategy = DistanceStrategy::COSINE_DISTANCE,
@@ -29,31 +29,31 @@ final class DistanceCalculator
     }
 
     /**
-     * @param VectorDocument[] $documents
-     * @param ?int             $maxItems  If maxItems is provided, only the top N results will be returned
+     * @param VectorDocumentInterface[] $documents
+     * @param ?int                      $limit     If limit is provided, only the top N results will be returned
      *
-     * @return VectorDocument[]
+     * @return VectorDocumentInterface[]
      */
-    public function calculate(array $documents, Vector $vector, ?int $maxItems = null): array
+    public function calculate(array $documents, VectorInterface $vector, ?int $limit = null): array
     {
-        if (null !== $maxItems && $this->batchSize <= \count($documents)) {
-            return $this->calculateBatched($documents, $vector, $maxItems);
+        if (null !== $limit && $this->batchSize <= \count($documents)) {
+            return $this->calculateBatched($documents, $vector, $limit);
         }
 
-        return $this->calculateAgainstAll($documents, $vector, $maxItems);
+        return $this->calculateAgainstAll($documents, $vector, $limit);
     }
 
     /**
-     * @param VectorDocument[] $documents
+     * @param VectorDocumentInterface[] $documents
      *
-     * @return VectorDocument[]
+     * @return VectorDocumentInterface[]
      */
-    private function calculateAgainstAll(array $documents, Vector $vector, ?int $maxItems): array
+    private function calculateAgainstAll(array $documents, VectorInterface $vector, ?int $limit): array
     {
         $strategy = $this->resolveStrategy();
 
         $currentEmbeddings = array_map(
-            static fn (VectorDocument $vectorDocument): array => [
+            static fn (VectorDocumentInterface $vectorDocument): array => [
                 'distance' => $strategy($vectorDocument, $vector),
                 'document' => $vectorDocument,
             ],
@@ -65,34 +65,34 @@ final class DistanceCalculator
             static fn (array $embedding, array $nextEmbedding): int => $embedding['distance'] <=> $nextEmbedding['distance'],
         );
 
-        if (null !== $maxItems && $maxItems < \count($currentEmbeddings)) {
-            $currentEmbeddings = \array_slice($currentEmbeddings, 0, $maxItems);
+        if (null !== $limit && $limit < \count($currentEmbeddings)) {
+            $currentEmbeddings = \array_slice($currentEmbeddings, 0, $limit);
         }
 
         return array_map(
-            static fn (array $embedding): VectorDocument => $embedding['document']->withScore($embedding['distance']),
+            static fn (array $embedding): VectorDocumentInterface => $embedding['document']->withScore($embedding['distance']),
             $currentEmbeddings,
         );
     }
 
     /**
-     * Processes documents in chunks of {@see self::$batchSize}, keeping only the top $maxItems candidates after each chunk.
+     * Processes documents in chunks of {@see self::$batchSize}, keeping only the top $limit candidates after each chunk.
      *
-     * @param VectorDocument[] $documents
-     * @param positive-int     $maxItems
+     * @param VectorDocumentInterface[] $documents
+     * @param positive-int              $limit
      *
-     * @return VectorDocument[]
+     * @return VectorDocumentInterface[]
      */
-    private function calculateBatched(array $documents, Vector $vector, int $maxItems): array
+    private function calculateBatched(array $documents, VectorInterface $vector, int $limit): array
     {
         $strategy = $this->resolveStrategy();
 
-        /** @var array<int, array{distance: float, document: VectorDocument}> $candidates */
+        /** @var array<int, array{distance: float, document: VectorDocumentInterface}> $candidates */
         $candidates = [];
 
         foreach (array_chunk($documents, $this->batchSize) as $batch) {
             $batchResults = array_map(
-                static fn (VectorDocument $vectorDocument): array => [
+                static fn (VectorDocumentInterface $vectorDocument): array => [
                     'distance' => $strategy($vectorDocument, $vector),
                     'document' => $vectorDocument,
                 ],
@@ -109,19 +109,19 @@ final class DistanceCalculator
                 static fn (array $a, array $b): int => $a['distance'] <=> $b['distance'],
             );
 
-            if (\count($candidates) > $maxItems) {
-                $candidates = \array_slice($candidates, 0, $maxItems);
+            if (\count($candidates) > $limit) {
+                $candidates = \array_slice($candidates, 0, $limit);
             }
         }
 
         return array_map(
-            static fn (array $embedding): VectorDocument => $embedding['document']->withScore($embedding['distance']),
+            static fn (array $embedding): VectorDocumentInterface => $embedding['document']->withScore($embedding['distance']),
             $candidates,
         );
     }
 
     /**
-     * @return \Closure(VectorDocument, Vector): float
+     * @return \Closure(VectorDocumentInterface, VectorInterface): float
      */
     private function resolveStrategy(): \Closure
     {
@@ -134,12 +134,12 @@ final class DistanceCalculator
         };
     }
 
-    private function cosineDistance(VectorDocument $embedding, Vector $against): float
+    private function cosineDistance(VectorDocumentInterface $embedding, VectorInterface $against): float
     {
         return 1 - $this->cosineSimilarity($embedding, $against);
     }
 
-    private function cosineSimilarity(VectorDocument $embedding, Vector $against): float
+    private function cosineSimilarity(VectorDocumentInterface $embedding, VectorInterface $against): float
     {
         $currentEmbeddingVectors = $embedding->getVector()->getData();
 
@@ -162,14 +162,14 @@ final class DistanceCalculator
         return fdiv($dotProduct, $currentEmbeddingLength * $againstLength);
     }
 
-    private function angularDistance(VectorDocument $embedding, Vector $against): float
+    private function angularDistance(VectorDocumentInterface $embedding, VectorInterface $against): float
     {
         $cosineSimilarity = $this->cosineSimilarity($embedding, $against);
 
         return fdiv(acos($cosineSimilarity), \M_PI);
     }
 
-    private function euclideanDistance(VectorDocument $embedding, Vector $against): float
+    private function euclideanDistance(VectorDocumentInterface $embedding, VectorInterface $against): float
     {
         return sqrt(array_sum(array_map(
             static fn (float $a, float $b): float => ($a - $b) ** 2,
@@ -178,7 +178,7 @@ final class DistanceCalculator
         )));
     }
 
-    private function manhattanDistance(VectorDocument $embedding, Vector $against): float
+    private function manhattanDistance(VectorDocumentInterface $embedding, VectorInterface $against): float
     {
         return array_sum(array_map(
             static fn (float $a, float $b): float => abs($a - $b),
@@ -187,7 +187,7 @@ final class DistanceCalculator
         ));
     }
 
-    private function chebyshevDistance(VectorDocument $embedding, Vector $against): float
+    private function chebyshevDistance(VectorDocumentInterface $embedding, VectorInterface $against): float
     {
         $embeddingsAsPower = array_map(
             static fn (float $currentValue, float $againstValue): float => abs($currentValue - $againstValue),

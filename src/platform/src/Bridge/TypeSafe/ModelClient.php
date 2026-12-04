@@ -1,0 +1,50 @@
+<?php
+
+/*
+ * This file is part of the Symfony package.
+ *
+ * (c) Fabien Potencier <fabien@symfony.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace Symfony\AI\Platform\Bridge\TypeSafe;
+
+use Symfony\AI\Platform\Bridge\Decision\RequestBodyBuilder;
+use Symfony\AI\Platform\Model;
+use Symfony\AI\Platform\ModelClientInterface;
+use Symfony\AI\Platform\Result\RawHttpResult;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
+
+/**
+ * @author Yoan Bernabeu <yoan.bernabeu@gmail.com>
+ */
+final class ModelClient implements ModelClientInterface
+{
+    private readonly string $baseUrl;
+
+    /**
+     * @param string $baseUrl Base URL of a TypeSafe-compatible endpoint, with or without a trailing slash
+     */
+    public function __construct(
+        private readonly HttpClientInterface $httpClient,
+        #[\SensitiveParameter] private readonly string $apiKey,
+        string $baseUrl = 'https://api.typesafe.ai',
+    ) {
+        $this->baseUrl = rtrim($baseUrl, '/');
+    }
+
+    public function supports(Model $model): bool
+    {
+        return $model instanceof Jev;
+    }
+
+    public function request(Model $model, array|string $payload, array $options = []): RawHttpResult
+    {
+        return new RawHttpResult($this->httpClient->request('POST', $this->baseUrl.'/v1/systemone', [
+            'auth_bearer' => $this->apiKey,
+            'json' => RequestBodyBuilder::build($model, $payload),
+        ]));
+    }
+}

@@ -15,6 +15,7 @@ use Symfony\AI\Platform\Vector\NullVector;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
 use Symfony\AI\Store\ManagedStoreInterface;
@@ -42,7 +43,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
         private readonly string $indexName,
         private readonly string $embedder = 'default',
         private readonly string $vectorFieldName = '_vectors',
-        private readonly int $embeddingsDimension = 1536,
+        private readonly int $dimensions = 1536,
         private readonly float $semanticRatio = 1.0,
     ) {
         if ($semanticRatio < 0.0 || $semanticRatio > 1.0) {
@@ -65,15 +66,15 @@ final class Store implements ManagedStoreInterface, StoreInterface
             'embedders' => [
                 $this->embedder => [
                     'source' => 'userProvided',
-                    'dimensions' => $this->embeddingsDimension,
+                    'dimensions' => $this->dimensions,
                 ],
             ],
         ]);
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function add(VectorDocumentInterface|array $documents): void
     {
-        if ($documents instanceof VectorDocument) {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
@@ -126,7 +127,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
             throw new InvalidArgumentException(\sprintf('The semantic ratio must be between 0.0 and 1.0, "%s" given.', $semanticRatio));
         }
 
-        $result = $this->request('POST', \sprintf('indexes/%s/search', $this->indexName), [
+        $payload = [
             'q' => $text,
             'vector' => $vector->getData(),
             'showRankingScore' => true,
@@ -135,7 +136,13 @@ final class Store implements ManagedStoreInterface, StoreInterface
                 'embedder' => $this->embedder,
                 'semanticRatio' => $semanticRatio,
             ],
-        ]);
+        ];
+
+        if (isset($options['limit'])) {
+            $payload['limit'] = $options['limit'];
+        }
+
+        $result = $this->request('POST', \sprintf('indexes/%s/search', $this->indexName), $payload);
 
         foreach ($result['hits'] as $item) {
             yield $this->convertToVectorDocument($item);
@@ -145,6 +152,13 @@ final class Store implements ManagedStoreInterface, StoreInterface
     public function drop(array $options = []): void
     {
         $this->request('DELETE', \sprintf('indexes/%s', $this->indexName), []);
+    }
+
+    public function count(): int
+    {
+        $result = $this->request('GET', \sprintf('indexes/%s/stats', $this->indexName), []);
+
+        return $result['numberOfDocuments'] ?? 0;
     }
 
     /**
@@ -164,7 +178,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
     /**
      * @return array<string, mixed>
      */
-    private function convertToIndexableArray(VectorDocument $document): array
+    private function convertToIndexableArray(VectorDocumentInterface $document): array
     {
         return array_merge([
             'id' => $document->getId(),
@@ -180,7 +194,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
     /**
      * @param array<string, mixed> $data
      */
-    private function convertToVectorDocument(array $data): VectorDocument
+    private function convertToVectorDocument(array $data): VectorDocumentInterface
     {
         $id = $data['id'] ?? throw new InvalidArgumentException('Missing "id" field in the document data.');
         $vector = !\array_key_exists($this->vectorFieldName, $data) || null === $data[$this->vectorFieldName]

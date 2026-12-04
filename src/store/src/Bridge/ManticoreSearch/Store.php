@@ -15,6 +15,7 @@ use Symfony\AI\Platform\Vector\NullVector;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
 use Symfony\AI\Store\ManagedStoreInterface;
@@ -28,22 +29,18 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  */
 final class Store implements ManagedStoreInterface, StoreInterface
 {
-    private readonly string $endpoint;
-
     /**
-     * @param string $endpoint URL of the ManticoreSearch instance, with or without a trailing slash
+     * @param HttpClientInterface $httpClient HTTP client scoped to the ManticoreSearch instance, see {@see StoreFactory}
      */
     public function __construct(
         private readonly HttpClientInterface $httpClient,
-        string $endpoint,
         private readonly string $table,
         private readonly string $field = '_vectors',
         private readonly string $type = 'hnsw',
-        private readonly string $similarity = 'cosine',
+        private readonly string $metric = 'cosine',
         private readonly int $dimensions = 1536,
         private readonly string $quantization = '8bit',
     ) {
-        $this->endpoint = rtrim($endpoint, '/');
     }
 
     public function setup(array $options = []): void
@@ -56,7 +53,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
         // an "equals" filter on it, which Manticore Search does not support on stored text fields
         $this->request('cli', \sprintf(
             "CREATE TABLE %s (uuid STRING, metadata JSON, %s FLOAT_VECTOR KNN_TYPE='%s' KNN_DIMS='%s' HNSW_SIMILARITY='%s' QUANTIZATION='%s')",
-            $this->table, $this->field, $this->type, $this->dimensions, $this->similarity, $this->quantization,
+            $this->table, $this->field, $this->type, $this->dimensions, $this->metric, $this->quantization,
         ));
     }
 
@@ -65,17 +62,24 @@ final class Store implements ManagedStoreInterface, StoreInterface
         $this->request('cli', \sprintf('DROP TABLE %s', $this->table));
     }
 
+    public function count(): int
+    {
+        $result = $this->request('sql', \sprintf('SELECT COUNT(*) AS cnt FROM %s', $this->table));
+
+        return (int) ($result[0]['data'][0]['cnt'] ?? 0);
+    }
+
     /**
      * @throws \Random\RandomException {@see random_int()}
      */
-    public function add(VectorDocument|array $documents): void
+    public function add(VectorDocumentInterface|array $documents): void
     {
-        if ($documents instanceof VectorDocument) {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
         $payload = array_map(
-            fn (VectorDocument $document): array => [
+            fn (VectorDocumentInterface $document): array => [
                 'insert' => [
                     'table' => $this->table,
                     'id' => random_int(0, \PHP_INT_MAX),
@@ -146,15 +150,22 @@ final class Store implements ManagedStoreInterface, StoreInterface
         }
 
         $vector = $query->getVector();
-        $documents = $this->request('search', [
+        $payload = [
             'table' => $this->table,
             'knn' => [
                 'field' => $this->field,
                 'query' => $vector->getData(),
-                'k' => $options['k'] ?? 250,
+                'k' => $options['limit'] ?? 250,
                 'ef' => $options['ef'] ?? 1000,
             ],
-        ]);
+        ];
+
+        // the hits are capped by "limit", which defaults to 20
+        if (isset($options['limit'])) {
+            $payload['limit'] = $options['limit'];
+        }
+
+        $documents = $this->request('search', $payload);
 
         foreach ($documents['hits']['hits'] as $item) {
             yield $this->convertToVectorDocument($item);
@@ -172,6 +183,9 @@ final class Store implements ManagedStoreInterface, StoreInterface
             'cli' => [
                 'body' => $query,
             ],
+            'sql' => [
+                'body' => ['mode' => 'raw', 'query' => $query],
+            ],
             'bulk' => [
                 'headers' => [
                     'Content-Type' => 'application/x-ndjson',
@@ -184,7 +198,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
             default => throw new InvalidArgumentException(\sprintf('The endpoint "%s" is not supported', $route)),
         };
 
-        $response = $this->httpClient->request('POST', \sprintf('%s/%s', $this->endpoint, $route), $options);
+        $response = $this->httpClient->request('POST', $route, $options);
 
         return 'cli' === $route ? [
             'result' => $response->getContent(),
@@ -199,7 +213,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
      *     _source: array<string, mixed>,
      * } $data
      */
-    private function convertToVectorDocument(array $data): VectorDocument
+    private function convertToVectorDocument(array $data): VectorDocumentInterface
     {
         $payload = $data['_source'];
 

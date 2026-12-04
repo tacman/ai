@@ -1,6 +1,20 @@
 CHANGELOG
 =========
 
+1.0
+---
+
+ * [BC BREAK] Remove the `max_items` option of `Store::query()`, use `limit` instead
+ * [BC BREAK] Rename the `vectorDimension` argument of `Store` and `StoreFactory` to `dimensions`
+
+0.14
+----
+
+ * Add `count` method
+ * Introduce a `StoreFactory`
+ * [BC BREAK] Add support for `ScopingHttpClient` in `Store`
+ * [BC BREAK] The `endpoint` and `apiKey` parameters for `Store` have been removed
+
 0.11
 ----
 

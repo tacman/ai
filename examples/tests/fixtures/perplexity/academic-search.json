@@ -1,0 +1,58 @@
+{
+    "interactions": [
+        {
+            "request": {
+                "method": "POST",
+                "url": "https://api.perplexity.ai/v1/agent",
+                "signature": "0e0fa9ebe3ef6a7a6c62989f3e4242b8",
+                "signature_v2": "d2f4411e51c8232f0ddcc6c6b7294653",
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                },
+                "body": "{\"tools\":[{\"type\":\"web_search\",\"filters\":{\"search_domain_filter\":[\"sciencedirect.com\",\"ncbi.nlm.nih.gov\",\"researchgate.net\"],\"search_after_date_filter\":\"01\\/01\\/2000\",\"search_before_date_filter\":\"01\\/01\\/2025\"}}],\"tool_choice\":{\"type\":\"web_search\"},\"model\":\"perplexity\\/sonar\",\"input\":[{\"role\":\"user\",\"content\":\"What is the best French cheese of the first quarter-century of 21st century?\"}]}"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "server": [
+                        "cloudflare"
+                    ],
+                    "x-ratelimit-limit": [
+                        "1"
+                    ],
+                    "x-ratelimit-remaining": [
+                        "0"
+                    ],
+                    "x-ratelimit-reset": [
+                        "1790757778"
+                    ],
+                    "x-ratelimit-used": [
+                        "1"
+                    ],
+                    "access-control-allow-origin": [
+                        "*"
+                    ],
+                    "set-cookie": [
+                        "[redacted]"
+                    ],
+                    "strict-transport-security": [
+                        "max-age=15552000; includeSubDomains; preload"
+                    ],
+                    "content-encoding": [
+                        "gzip"
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\"background\":false,\"completed_at\":1790757771,\"created_at\":1790757771,\"error\":null,\"frequency_penalty\":0,\"id\":\"resp_32e23234-5a76-4950-ad3e-fb1b23b409e5\",\"incomplete_details\":null,\"instructions\":null,\"max_output_tokens\":null,\"max_tool_calls\":null,\"metadata\":{},\"model\":\"perplexity/sonar\",\"object\":\"response\",\"output\":[{\"queries\":[\"best French cheese 21st century award 2000 2025\",\"World Cheese Awards French cheese best cheese winner\",\"France best cheese competition 2025 cheese award\"],\"results\":[{\"date\":\"2024-01-01\",\"id\":1,\"last_updated\":\"2025-03-23\",\"snippet\":\". 2024 May 19;12(8):5708–5721. doi: 10.1002/fsn3.4218\",\"source\":\"web\",\"title\":\"FIGURE 3.\",\"url\":\"https://pmc.ncbi.nlm.nih.gov/articles/PMC11317700/figure/fsn34218-fig-0003/\"},{\"date\":\"2019-01-01\",\"id\":2,\"last_updated\":\"2025-03-24\",\"snippet\":\". 2019 Dec 27;8(2):903–914. doi: 10.1002/fsn3.1369\",\"source\":\"web\",\"title\":\"Figure 1.\",\"url\":\"https://pmc.ncbi.nlm.nih.gov/articles/PMC7020304/figure/fsn31369-fig-0001/\"},{\"date\":\"2024-01-01\",\"id\":3,\"last_updated\":\"2025-03-26\",\"snippet\":\". 2024 Oct 14;12(11):9443–9457. doi: 10.1002/fsn3.4392\",\"source\":\"web\",\"title\":\"FIGURE 4.\",\"url\":\"https://pmc.ncbi.nlm.nih.gov/articles/PMC11606854/figure/fsn34392-fig-0004/\"},{\"date\":\"2024-03-01\",\"id\":4,\"last_updated\":\"2025-07-01\",\"snippet\":\"Federal government websites often end in .gov or .mil.\\n...\\nTurn recording back on\",\"source\":\"web\",\"title\":\"PMC\",\"url\":\"https://www.ncbi.nlm.nih.gov/pmc?LinkName=geoprofiles_pmc\\u0026from_uid=128369486\"},{\"date\":\"2022-01-01\",\"id\":5,\"last_updated\":\"2025-03-31\",\"snippet\":\"NCBI Literature Resources\\n...\\nThe PubMed wordmark and PubMed logo are registered trademarks of the U.S. Department of Health and Human Services (HHS).\",\"source\":\"web\",\"title\":\"Food Res. Dev.[Jour] AND 43[volume] AND 117[page] and 2022[pdat] - Search Results - PubMed\",\"url\":\"https://pubmed.ncbi.nlm.nih.gov/?orig_db=PubMed\\u0026cmd=Search\\u0026term=Food+Res.+Dev.[Jour]+AND+43[volume]+AND+117[page]+and+2022[pdat]\"},{\"date\":\"2019-01-01\",\"id\":6,\"last_updated\":\"2025-04-06\",\"snippet\":\"NCBI Literature Resources\\n...\\nThe PubMed wordmark and PubMed logo are registered trademarks of the U.S. Department of Health and Human Services (HHS).\",\"source\":\"web\",\"title\":\"Food Sci. Technol.[Jour] AND 33[volume] AND 20[page] and 2019[pdat] - Search Results - PubMed\",\"url\":\"https://pubmed.ncbi.nlm.nih.gov/?orig_db=PubMed\\u0026cmd=Search\\u0026term=Food+Sci.+Technol.[Jour]+AND+33[volume]+AND+20[page]+and+2019[pdat]\"},{\"date\":\"2023-03-08\",\"id\":7,\"last_updated\":\"2025-08-25\",\"snippet\":\"The .gov means it's official.\\nFederal government websites often end in .gov or .mil.\",\"source\":\"web\",\"title\":\"PMC\",\"url\":\"https://www.ncbi.nlm.nih.gov/pmc?LinkName=geoprofiles_pmc\\u0026from_uid=103776239\"},{\"date\":\"2021-01-01\",\"id\":8,\"last_updated\":\"2025-11-03\",\"snippet\":\"NCBI Literature Resources\\n...\\nThe PubMed wordmark and PubMed logo are registered trademarks of the U.S. Department of Health and Human Services (HHS).\",\"source\":\"web\",\"title\":\"Food Chem.[Jour] AND 362[volume] AND 9[page] and 2021[pdat] - Search Results - PubMed\",\"url\":\"https://pubmed.ncbi.nlm.nih.gov/?orig_db=PubMed\\u0026cmd=Search\\u0026term=Food+Chem.[Jour]+AND+362[volume]+AND+9[page]+and+2021[pdat]\"},{\"date\":\"2024-11-25\",\"id\":9,\"last_updated\":\"2025-10-08\",\"snippet\":\"Indeed, in its latest edition (2023), Canary Islands cheeses were awarded 38 medals, namely, 3 super gold medals, 2 gold medals, 13 silver medals and 20 bronze medals [12].\",\"source\":\"web\",\"title\":\"Taste Panellists' Evaluations in Official Cheese Competitions\",\"url\":\"https://pmc.ncbi.nlm.nih.gov/articles/PMC11640137/\"},{\"date\":\"2022-01-01\",\"id\":10,\"last_updated\":\"2025-03-28\",\"snippet\":\"NCBI Literature Resources\\n...\\nThe PubMed wordmark and PubMed logo are registered trademarks of the U.S. Department of Health and Human Services (HHS).\",\"source\":\"web\",\"title\":\"Food Chem.[Jour] AND [volume] AND 134596[page] and 2022[pdat] - Search Results - PubMed\",\"url\":\"https://pubmed.ncbi.nlm.nih.gov/?orig_db=PubMed\\u0026cmd=Search\\u0026term=Food+Chem.[Jour]+AND+[volume]+AND+134596[page]+and+2022[pdat]\"},{\"date\":\"2013-01-01\",\"id\":11,\"last_updated\":\"2025-03-27\",\"snippet\":\"NCBI Literature Resources\\n...\\nThe PubMed wordmark and PubMed logo are registered trademarks of the U.S. Department of Health and Human Services (HHS).\",\"source\":\"web\",\"title\":\"Food Sci. Biotechnol.[Jour] AND 22[volume] AND 1449[page] and 2013[pdat] - Search Results - PubMed\",\"url\":\"https://pubmed.ncbi.nlm.nih.gov/?orig_db=PubMed\\u0026cmd=Search\\u0026term=Food+Sci.+Biotechnol.[Jour]+AND+22[volume]+AND+1449[page]+and+2013[pdat]\"},{\"date\":\"2018-01-01\",\"id\":12,\"last_updated\":\"2025-03-30\",\"snippet\":\"The PubMed wordmark and PubMed logo are registered trademarks of the U.S. Department of Health and Human Services (HHS).\",\"source\":\"web\",\"title\":\"Open Sci.[Jour] AND 5[volume] AND 172465[page] and 2018[pdat] - Search Results - PubMed\",\"url\":\"https://pubmed.ncbi.nlm.nih.gov/?orig_db=PubMed\\u0026cmd=Search\\u0026term=Open+Sci.[Jour]+AND+5[volume]+AND+172465[page]+and+2018[pdat]\"},{\"date\":\"2013-01-01\",\"id\":13,\"last_updated\":\"2025-04-22\",\"snippet\":\"The https:// ensures that you are connecting to the\\nofficial website and that any information you provide is encrypted\",\"source\":\"web\",\"title\":\"ISRN Nutr.[Jour] AND [volume] AND 481651[page] and 2013[pdat] - Search Results - PubMed\",\"url\":\"https://pubmed.ncbi.nlm.nih.gov/?orig_db=PubMed\\u0026cmd=Search\\u0026term=ISRN+Nutr.[Jour]+AND+[volume]+AND+481651[page]+and+2013[pdat]\"},{\"date\":\"2019-01-01\",\"id\":14,\"last_updated\":\"2025-03-26\",\"snippet\":\"The PubMed wordmark and PubMed logo are registered trademarks of the U.S. Department of Health and Human Services (HHS).\",\"source\":\"web\",\"title\":\"Sci. Technol. Food Ind.[Jour] AND 40[volume] AND 213[page] and 2019[pdat] - Search Results - PubMed\",\"url\":\"https://pubmed.ncbi.nlm.nih.gov/?orig_db=PubMed\\u0026cmd=Search\\u0026term=Sci.+Technol.+Food+Ind.[Jour]+AND+40[volume]+AND+213[page]+and+2019[pdat]\"},{\"date\":\"2005-01-01\",\"id\":15,\"last_updated\":\"2025-04-06\",\"snippet\":\"BioOne is a Web-based aggregation of full-text, high-impact bioscience research journals.\",\"source\":\"web\",\"title\":\"What is BioOne? - PubMed\",\"url\":\"https://pubmed.ncbi.nlm.nih.gov/15829459/\"}],\"type\":\"search_results\"},{\"content\":[{\"annotations\":[],\"text\":\"There’s no objective “best” French cheese for 2000–2025: taste is subjective, and competitions judge particular cheeses in particular years rather than naming a quarter-century champion.\\n\\nIf I had to pick one iconic French cheese, I’d say **Comté**. Its nutty, savory flavor and range of ages make it especially versatile—excellent on its own, with bread, or melted. For a richer, softer alternative, try **Époisses**; for a pungent classic, **Roquefort**.\",\"type\":\"output_text\"}],\"id\":\"msg_86ec253c-a451-4d58-a60e-c16a40793683\",\"role\":\"assistant\",\"status\":\"completed\",\"type\":\"message\"}],\"parallel_tool_calls\":true,\"presence_penalty\":0,\"previous_response_id\":null,\"prompt_cache_key\":null,\"reasoning\":null,\"safety_identifier\":null,\"service_tier\":\"default\",\"status\":\"completed\",\"store\":true,\"temperature\":1,\"text\":{\"format\":{\"type\":\"text\"}},\"tool_choice\":\"auto\",\"tools\":[{\"type\":\"web_search\",\"filters\":{\"search_domain_filter\":[\"sciencedirect.com\",\"ncbi.nlm.nih.gov\",\"researchgate.net\"],\"search_after_date_filter\":\"01\\/01\\/2000\",\"search_before_date_filter\":\"01\\/01\\/2025\"}}],\"top_logprobs\":0,\"top_p\":1,\"truncation\":\"\",\"usage\":{\"cost\":{\"cache_creation_cost\":0.00053,\"currency\":\"USD\",\"input_cost\":0.00014,\"output_cost\":0.00049,\"tool_calls_cost\":0.0025,\"tool_calls_cost_details\":{\"search_web\":0.0025},\"total_cost\":0.00366},\"input_tokens\":2680,\"input_tokens_details\":{\"cache_creation_input_tokens\":2129,\"cache_read_input_tokens\":0,\"cached_tokens\":0},\"output_tokens\":194,\"output_tokens_details\":{\"reasoning_tokens\":0},\"tool_calls_details\":{\"search_web\":{\"cost_usd\":0.0025,\"invocation\":1}},\"total_tokens\":2874},\"user\":null}\n"
+            }
+        }
+    ]
+}

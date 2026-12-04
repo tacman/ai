@@ -179,6 +179,96 @@ final class ModelClientTest extends TestCase
         $client->request(new Model('gemini-2.0-flash'), $payload, ['server_tools' => ['google_search' => true]]);
     }
 
+    public function testItNormalizesNullableFieldsInStructuredOutputResponseSchema()
+    {
+        $schema = [
+            'type' => 'object',
+            'properties' => [
+                'name' => [
+                    'type' => ['string', 'null'],
+                    'description' => 'A nullable name',
+                ],
+                'tags' => [
+                    'type' => 'array',
+                    'items' => [
+                        'type' => ['string', 'null'],
+                    ],
+                ],
+            ],
+            'additionalProperties' => false,
+        ];
+
+        $httpClient = new MockHttpClient(function (string $method, string $url, array $options) {
+            $body = json_decode($options['body'], true);
+            $responseSchema = $body['generationConfig']['responseSchema'];
+
+            $this->assertSame('application/json', $body['generationConfig']['responseMimeType']);
+            $this->assertSame('string', $responseSchema['properties']['name']['type']);
+            $this->assertTrue($responseSchema['properties']['name']['nullable']);
+            $this->assertSame('string', $responseSchema['properties']['tags']['items']['type']);
+            $this->assertTrue($responseSchema['properties']['tags']['items']['nullable']);
+            $this->assertArrayNotHasKey('additionalProperties', $responseSchema);
+
+            return new JsonMockResponse(['candidates' => []]);
+        });
+
+        $client = new ModelClient($httpClient, 'global', 'test');
+        $client->request(new Model('gemini-2.0-flash'), ['contents' => []], [
+            'response_format' => ['json_schema' => ['schema' => $schema]],
+        ]);
+    }
+
+    public function testCanonicalMaxOutputTokensIsNestedUnderGenerationConfigAsCamelCase()
+    {
+        $httpClient = new MockHttpClient(function (string $method, string $url, array $options) {
+            $body = json_decode($options['body'], true);
+
+            $this->assertSame(500, $body['generationConfig']['maxOutputTokens']);
+            $this->assertArrayNotHasKey('max_output_tokens', $body);
+
+            return new JsonMockResponse(['candidates' => []]);
+        });
+
+        $client = new ModelClient($httpClient, 'global', 'test');
+        $client->request(new Model('gemini-2.0-flash'), ['contents' => []], ['max_output_tokens' => 500]);
+    }
+
+    public function testCanonicalMaxOutputTokensIsMergedIntoAnExistingGenerationConfig()
+    {
+        $httpClient = new MockHttpClient(function (string $method, string $url, array $options) {
+            $body = json_decode($options['body'], true);
+
+            $this->assertSame(500, $body['generationConfig']['maxOutputTokens']);
+            $this->assertSame(0.7, $body['generationConfig']['temperature']);
+
+            return new JsonMockResponse(['candidates' => []]);
+        });
+
+        $client = new ModelClient($httpClient, 'global', 'test');
+        $client->request(new Model('gemini-2.0-flash'), ['contents' => []], [
+            'generationConfig' => ['temperature' => 0.7],
+            'max_output_tokens' => 500,
+        ]);
+    }
+
+    public function testExplicitMaxOutputTokensInGenerationConfigWinsOverCanonicalOption()
+    {
+        $httpClient = new MockHttpClient(function (string $method, string $url, array $options) {
+            $body = json_decode($options['body'], true);
+
+            $this->assertSame(2000, $body['generationConfig']['maxOutputTokens']);
+            $this->assertArrayNotHasKey('max_output_tokens', $body);
+
+            return new JsonMockResponse(['candidates' => []]);
+        });
+
+        $client = new ModelClient($httpClient, 'global', 'test');
+        $client->request(new Model('gemini-2.0-flash'), ['contents' => []], [
+            'generationConfig' => ['maxOutputTokens' => 2000],
+            'max_output_tokens' => 500,
+        ]);
+    }
+
     public function testMalformedUtf8InPayloadDoesNotAbortTheRequest()
     {
         $httpClient = new MockHttpClient(function (string $method, string $url, array $options) {

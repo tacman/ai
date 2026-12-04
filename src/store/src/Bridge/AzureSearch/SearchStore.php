@@ -15,6 +15,7 @@ use Symfony\AI\Platform\Vector\NullVector;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\RuntimeException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
@@ -42,14 +43,14 @@ final class SearchStore implements StoreInterface
     ) {
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function add(VectorDocumentInterface|array $documents): void
     {
-        if ($documents instanceof VectorDocument) {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
         $this->request('index', [
-            'value' => array_map(fn (VectorDocument $document): array => array_merge([
+            'value' => array_map(fn (VectorDocumentInterface $document): array => array_merge([
                 'id' => $document->getId(),
                 $this->vectorFieldName => $document->getVector()->getData(),
             ], $document->getMetadata()->getArrayCopy()), $documents),
@@ -122,29 +123,46 @@ final class SearchStore implements StoreInterface
         return VectorQuery::class === $queryClass;
     }
 
+    /**
+     * @param array{limit?: positive-int, exhaustive?: bool} $options
+     */
     public function query(QueryInterface $query, array $options = []): iterable
     {
         if (!$query instanceof VectorQuery) {
             throw new UnsupportedQueryTypeException($query::class, $this);
         }
 
-        $vector = $query->getVector();
+        $vectorQuery = [
+            'kind' => 'vector',
+            'vector' => $query->getVector()->getData(),
+            'fields' => $this->vectorFieldName,
+            'k' => $options['limit'] ?? 5,
+        ];
+
+        // an exhaustive KNN compares the vector with every document instead of using the HNSW graph,
+        // which is only worth it to measure the recall of the approximate search
+        if ($options['exhaustive'] ?? false) {
+            $vectorQuery['exhaustive'] = true;
+        }
+
         $result = $this->request('search', [
-            'vectorQueries' => [
-                [
-                    'kind' => 'vector',
-                    'vector' => $vector->getData(),
-                    'exhaustive' => true,
-                    'fields' => $this->vectorFieldName,
-                    'weight' => 0.5,
-                    'k' => 5,
-                ],
-            ],
+            'vectorQueries' => [$vectorQuery],
         ]);
 
         foreach ($result['value'] as $item) {
             yield $this->convertToVectorDocument($item);
         }
+    }
+
+    public function count(): int
+    {
+        $result = $this->request('search', [
+            'search' => '*',
+            'top' => 0,
+            'count' => true,
+        ]);
+
+        return $result['@odata.count'] ?? 0;
     }
 
     /**
@@ -201,7 +219,7 @@ final class SearchStore implements StoreInterface
     /**
      * @param array<string, mixed> $data
      */
-    private function convertToVectorDocument(array $data): VectorDocument
+    private function convertToVectorDocument(array $data): VectorDocumentInterface
     {
         return new VectorDocument(
             id: $data['id'],

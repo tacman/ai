@@ -11,11 +11,13 @@
 
 namespace Symfony\AI\Store\Bridge\MariaDb\Tests;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Vector\Vector;
-use Symfony\AI\Store\Bridge\MariaDb\Distance;
+use Symfony\AI\Store\Bridge\MariaDb\Metric;
 use Symfony\AI\Store\Bridge\MariaDb\Store;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Query\HybridQuery;
 use Symfony\AI\Store\Query\TextQuery;
 use Symfony\AI\Store\Query\VectorQuery;
@@ -32,9 +34,10 @@ final class StoreTest extends TestCase
 
         // Expected SQL query with max score
         $expectedQuery = <<<'SQL'
-            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_EUCLIDEAN(`embedding`, VEC_FromText(:embedding)) AS score
+            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_EUCLIDEAN(`embedding`, q.query_vector) AS score
             FROM embeddings_table
-            WHERE VEC_DISTANCE_EUCLIDEAN(`embedding`, VEC_FromText(:embedding)) <= :maxScore
+            JOIN (SELECT VEC_FromText(:embedding) AS query_vector) q
+            WHERE VEC_DISTANCE_EUCLIDEAN(`embedding`, q.query_vector) <= :maxScore
             ORDER BY score ASC
             LIMIT 5
             SQL;
@@ -81,9 +84,10 @@ final class StoreTest extends TestCase
 
         // Expected SQL query with max score
         $expectedQuery = <<<'SQL'
-            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_EUCLIDEAN(`embedding`, VEC_FromText(:embedding)) AS score
+            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_EUCLIDEAN(`embedding`, q.query_vector) AS score
             FROM embeddings_table
-            WHERE VEC_DISTANCE_EUCLIDEAN(`embedding`, VEC_FromText(:embedding)) <= :maxScore
+            JOIN (SELECT VEC_FromText(:embedding) AS query_vector) q
+            WHERE VEC_DISTANCE_EUCLIDEAN(`embedding`, q.query_vector) <= :maxScore
             ORDER BY score ASC
             LIMIT 5
             SQL;
@@ -126,11 +130,12 @@ final class StoreTest extends TestCase
         $pdo = $this->createMock(\PDO::class);
         $statement = $this->createMock(\PDOStatement::class);
 
-        $store = new Store($pdo, 'embeddings_table', 'embedding_index', 'embedding', Distance::Cosine);
+        $store = new Store($pdo, 'embeddings_table', 'embedding_index', 'embedding', Metric::Cosine);
 
         $expectedQuery = <<<'SQL'
-            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_COSINE(`embedding`, VEC_FromText(:embedding)) AS score
+            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_COSINE(`embedding`, q.query_vector) AS score
             FROM embeddings_table
+            JOIN (SELECT VEC_FromText(:embedding) AS query_vector) q
 
             ORDER BY score ASC
             LIMIT 5
@@ -153,8 +158,9 @@ final class StoreTest extends TestCase
 
         // Expected SQL query without maxScore
         $expectedQuery = <<<'SQL'
-            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_EUCLIDEAN(`embedding`, VEC_FromText(:embedding)) AS score
+            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_EUCLIDEAN(`embedding`, q.query_vector) AS score
             FROM embeddings_table
+            JOIN (SELECT VEC_FromText(:embedding) AS query_vector) q
 
             ORDER BY score ASC
             LIMIT 5
@@ -200,8 +206,9 @@ final class StoreTest extends TestCase
 
         // Expected SQL query with custom limit
         $expectedQuery = <<<'SQL'
-            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_EUCLIDEAN(`embedding`, VEC_FromText(:embedding)) AS score
+            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_EUCLIDEAN(`embedding`, q.query_vector) AS score
             FROM embeddings_table
+            JOIN (SELECT VEC_FromText(:embedding) AS query_vector) q
 
             ORDER BY score ASC
             LIMIT 10
@@ -236,8 +243,9 @@ final class StoreTest extends TestCase
         $store = new Store($pdo, 'embeddings_table', 'embedding_idx', 'embedding');
 
         $expectedQuery = <<<SQL
-            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_EUCLIDEAN(`embedding`, VEC_FromText(:embedding)) AS score
+            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_EUCLIDEAN(`embedding`, q.query_vector) AS score
             FROM embeddings_table
+            JOIN (SELECT VEC_FromText(:embedding) AS query_vector) q
             WHERE metadata->>'category' = 'products'
             ORDER BY score
             ASC LIMIT 5
@@ -274,9 +282,10 @@ final class StoreTest extends TestCase
         $store = new Store($pdo, 'embeddings_table', 'embedding_idx', 'embedding');
 
         $expectedQuery = <<<SQL
-            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_EUCLIDEAN(`embedding`, VEC_FromText(:embedding)) AS score
+            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_EUCLIDEAN(`embedding`, q.query_vector) AS score
             FROM embeddings_table
-            WHERE VEC_DISTANCE_EUCLIDEAN(`embedding`, VEC_FromText(:embedding)) <= :maxScore
+            JOIN (SELECT VEC_FromText(:embedding) AS query_vector) q
+            WHERE VEC_DISTANCE_EUCLIDEAN(`embedding`, q.query_vector) <= :maxScore
                 AND (metadata->>'active' = 'true')
             ORDER BY score ASC
             LIMIT 5
@@ -316,8 +325,9 @@ final class StoreTest extends TestCase
         $store = new Store($pdo, 'embeddings_table', 'embedding_idx', 'embedding');
 
         $expectedQuery = <<<SQL
-            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_EUCLIDEAN(`embedding`, VEC_FromText(:embedding)) AS score
+            SELECT id, VEC_ToText(`embedding`) embedding, metadata, VEC_DISTANCE_EUCLIDEAN(`embedding`, q.query_vector) AS score
             FROM embeddings_table
+            JOIN (SELECT VEC_FromText(:embedding) AS query_vector) q
             WHERE metadata->>'crawlId' = :crawlId
                 AND id != :currentId
             ORDER BY score
@@ -363,6 +373,111 @@ final class StoreTest extends TestCase
         $this->assertSame(0.85, $results[0]->getScore());
         $this->assertSame($crawlId, $results[0]->getMetadata()['crawlId']);
         $this->assertSame('https://example.com', $results[0]->getMetadata()['url']);
+    }
+
+    #[DataProvider('provideIndexMetrics')]
+    public function testSetupCreatesVectorIndexWithStoreMetric(Metric $metric, string $expectedIndex)
+    {
+        $pdo = $this->createMock(\PDO::class);
+        $pdo->method('getAttribute')
+            ->with(\PDO::ATTR_SERVER_VERSION)
+            ->willReturn('11.8.1-MariaDB-ubu2404');
+
+        $store = new Store($pdo, 'embeddings_table', 'embedding_index', 'embedding', $metric);
+
+        $expectedQuery = <<<SQL
+            CREATE TABLE IF NOT EXISTS embeddings_table (
+                id UUID NOT NULL PRIMARY KEY,
+                metadata JSON,
+                `embedding` VECTOR(1536) NOT NULL,
+                {$expectedIndex}
+            )
+            SQL;
+
+        $pdo->expects($this->once())
+            ->method('exec')
+            ->with($expectedQuery)
+            ->willReturn(0);
+
+        $store->setup();
+    }
+
+    /**
+     * @return iterable<string, array{Metric, string}>
+     */
+    public static function provideIndexMetrics(): iterable
+    {
+        yield 'cosine' => [Metric::Cosine, 'VECTOR INDEX embedding_index (`embedding`) DISTANCE=cosine'];
+        yield 'euclidean' => [Metric::Euclidean, 'VECTOR INDEX embedding_index (`embedding`) DISTANCE=euclidean'];
+        yield 'distance of the index' => [Metric::Distance, 'VECTOR INDEX embedding_index (`embedding`)'];
+    }
+
+    public function testSetupWithDistanceOfTheIndexRequiresMariaDb118()
+    {
+        $pdo = $this->createMock(\PDO::class);
+        $pdo->method('getAttribute')
+            ->with(\PDO::ATTR_SERVER_VERSION)
+            ->willReturn('11.7.2-MariaDB-ubu2404');
+        $pdo->expects($this->never())->method('exec');
+
+        $store = new Store($pdo, 'embeddings_table', 'embedding_index', 'embedding', Metric::Distance);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('You need MariaDB >=11.8 to use "Metric::Distance"');
+
+        $store->setup();
+    }
+
+    public function testSetupWithDistanceOfTheIndexWorksOnMariaDb1180()
+    {
+        $pdo = $this->createMock(\PDO::class);
+        $pdo->method('getAttribute')
+            ->with(\PDO::ATTR_SERVER_VERSION)
+            ->willReturn('11.8.0-MariaDB-ubu2404');
+        $pdo->expects($this->once())->method('exec')->willReturn(0);
+
+        $store = new Store($pdo, 'embeddings_table', 'embedding_index', 'embedding', Metric::Distance);
+        $store->setup();
+    }
+
+    public function testSetupWithCosineDistanceStillWorksOnMariaDb117()
+    {
+        $pdo = $this->createMock(\PDO::class);
+        $pdo->method('getAttribute')
+            ->with(\PDO::ATTR_SERVER_VERSION)
+            ->willReturn('11.7.2-MariaDB-ubu2404');
+        $pdo->expects($this->once())->method('exec')->willReturn(0);
+
+        $store = new Store($pdo, 'embeddings_table', 'embedding_index', 'embedding', Metric::Cosine);
+        $store->setup();
+    }
+
+    public function testSetupWithCustomDimensions()
+    {
+        $pdo = $this->createMock(\PDO::class);
+        $pdo->method('getAttribute')
+            ->with(\PDO::ATTR_SERVER_VERSION)
+            ->willReturn('11.8.1-MariaDB-ubu2404');
+        $pdo->expects($this->once())
+            ->method('exec')
+            ->with($this->stringContains('`embedding` VECTOR(768) NOT NULL'))
+            ->willReturn(0);
+
+        $store = new Store($pdo, 'embeddings_table', 'embedding_index', 'embedding', dimensions: 768);
+        $store->setup();
+    }
+
+    public function testSetupRejectsOptions()
+    {
+        $pdo = $this->createMock(\PDO::class);
+        $pdo->expects($this->never())->method('exec');
+
+        $store = new Store($pdo, 'embeddings_table', 'embedding_index', 'embedding');
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('No supported options.');
+
+        $store->setup(['dimensions' => 768]);
     }
 
     public function testItCanDrop()
@@ -480,6 +595,43 @@ final class StoreTest extends TestCase
         $connection = $this->createMock(\PDO::class);
         $store = new Store($connection, 'test_vectors', 'vector_index', 'embedding');
         $this->assertFalse($store->supports(HybridQuery::class));
+    }
+
+    public function testCountReturnsDocumentCount()
+    {
+        $pdo = $this->createMock(\PDO::class);
+        $statement = $this->createMock(\PDOStatement::class);
+
+        $store = new Store($pdo, 'embeddings_table', 'embedding_index', 'embedding');
+
+        $pdo->expects($this->once())
+            ->method('query')
+            ->with('SELECT COUNT(*) FROM embeddings_table')
+            ->willReturn($statement);
+
+        $statement->expects($this->once())
+            ->method('fetchColumn')
+            ->willReturn('42');
+
+        $this->assertSame(42, $store->count());
+    }
+
+    public function testConnectsToTheDsnOnTheFirstQuery()
+    {
+        $store = new Store('missing-driver:dbname=test', 'embeddings_table', 'embedding_index', 'embedding');
+
+        $this->expectException(\PDOException::class);
+        $this->expectExceptionMessage('could not find driver');
+
+        $store->count();
+    }
+
+    public function testRejectsConnectionOptionsWithAPdoInstance()
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The connection options can only be used with a DSN, not with a PDO instance.');
+
+        new Store(new \PDO('sqlite::memory:'), 'embeddings_table', 'embedding_index', 'embedding', Metric::Euclidean, 1536, ['db_username' => 'root']);
     }
 
     private function normalizeQuery(string $query): string

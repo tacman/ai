@@ -1,0 +1,453 @@
+{
+    "interactions": [
+        {
+            "request": {
+                "method": "GET",
+                "url": "https://platform.higgsfield.ai/models",
+                "signature": "b6ceaa076cdc3592aa3227b99eaaf392",
+                "signature_v2": "8bd1c1e3d0b2391cc0ec68919b0c0e3a",
+                "headers": {
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                }
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "server": [
+                        "cloudflare"
+                    ],
+                    "vary": [
+                        "Origin"
+                    ],
+                    "x-correlation-id": [
+                        "b08ee54743964a519fe76fcebe9db311"
+                    ],
+                    "x-process-time": [
+                        "0.04125197399116587"
+                    ],
+                    "set-cookie": [
+                        "[redacted]"
+                    ],
+                    "expect-ct": [
+                        "max-age=86400, enforce"
+                    ],
+                    "referrer-policy": [
+                        "same-origin"
+                    ],
+                    "x-content-type-options": [
+                        "nosniff"
+                    ],
+                    "x-frame-options": [
+                        "SAMEORIGIN"
+                    ],
+                    "x-xss-protection": [
+                        "1; mode=block"
+                    ],
+                    "content-encoding": [
+                        "gzip"
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\"total\":91,\"items\":[{\"slug\":\"alibaba/happy-horse/image-to-video\",\"title\":\"Happy Horse 1.0\",\"description\":\"Happy Horse 1.0 - Image to Video. Configured Alibaba route; cloned from hh/image-to-video.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"alibaba/happy-horse/reference-to-video\",\"title\":\"Happy Horse 1.0\",\"description\":\"Happy Horse 1.0 - Reference to Video. Configured Alibaba route; cloned from happy-horse/reference-to-video.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"alibaba/happy-horse/text-to-video\",\"title\":\"Happy Horse 1.0\",\"description\":\"Generates videos from text or image references with clips up to 15 seconds and 1080p resolution.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"alibaba/happy-horse/v1.1/image-to-video\",\"title\":\"HappyHorse 1.1\",\"description\":\"HappyHorse 1.1 - Image to Video. Configured Alibaba route; cloned from hh/image-to-video.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"alibaba/happy-horse/v1.1/reference-to-video\",\"title\":\"HappyHorse 1.1\",\"description\":\"HappyHorse 1.1 - Reference to Video. Configured Alibaba route; cloned from happy-horse/reference-to-video.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"alibaba/happy-horse/v1.1/text-to-video\",\"title\":\"HappyHorse 1.1\",\"description\":\"Generates videos from text or image references with output at 1080p and clips up to 15 seconds.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"alibaba/qwen-image-3/edit\",\"title\":\"Qwen Image 3\",\"description\":\"Edit images from an instruction and one to three ordered references with Qwen Image 3.\",\"operation_type\":[\"image_edit\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"text2image\",\"input_schema\":null},{\"slug\":\"alibaba/qwen-image-3/text-to-image\",\"title\":\"Qwen Image 3\",\"description\":\"Generates images from English or Chinese text, with enhanced prompts and resolution up to 2K.\",\"operation_type\":[\"text2image\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"text2image\",\"input_schema\":null},{\"slug\":\"alibaba/wan-3.0/image-to-video\",\"title\":\"Wan 3.0\",\"description\":\"Generate videos from a starting image with Wan 3.0.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"wan3_0\",\"input_schema\":null},{\"slug\":\"alibaba/wan-3.0-prime/image-to-video\",\"title\":\"Wan 3.0 Prime\",\"description\":\"Generate videos from a starting image with Wan 3.0 Prime.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"wan3_0_prime\",\"input_schema\":null},{\"slug\":\"alibaba/wan-3.0-prime/reference-to-video\",\"title\":\"Wan 3.0 Prime\",\"description\":\"Generate videos guided by reference images with Wan 3.0 Prime.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"wan3_0_prime\",\"input_schema\":null},{\"slug\":\"alibaba/wan-3.0-prime/text-to-video\",\"title\":\"Wan 3.0 Prime\",\"description\":\"Generates videos from text or media references with fast processing and clips up to 30 seconds.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"wan3_0_prime\",\"input_schema\":null},{\"slug\":\"alibaba/wan-3.0/reference-to-video\",\"title\":\"Wan 3.0\",\"description\":\"Generate videos guided by reference images with Wan 3.0.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"wan3_0\",\"input_schema\":null},{\"slug\":\"alibaba/wan-3.0/text-to-video\",\"title\":\"Wan 3.0\",\"description\":\"Generates videos from text or images with native audio and adjustable duration up to 30 seconds.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"wan3_0\",\"input_schema\":null},{\"slug\":\"bytedance/seedance-2.0/image-to-video\",\"title\":\"Seedance 2.0\",\"description\":\"Generate videos from text with controls for duration, resolution, aspect ratio, and optional audio. Create polished multi-shot stories for ads, social content, and cinematic scenes\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"seedance_2_0\",\"input_schema\":null},{\"slug\":\"bytedance/seedance-2.0/reference-to-video\",\"title\":\"Seedance 2.0\",\"description\":\"Seedance 2.0 Reference to Video generates videos from images or existing videos, allowing customization of duration, resolution, aspect ratio, and audio inputs. It supports image-to-video and video-to-video transformations with optional audio generation.\",\"operation_type\":[\"image2video\",\"video2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"seedance_2_0\",\"input_schema\":null},{\"slug\":\"bytedance/seedance-2.0/text-to-video\",\"title\":\"Seedance 2.0\",\"description\":\"Creates 4K video from text or media references. Supports up to 15 seconds with optional sound.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"seedance_2_0\",\"input_schema\":null},{\"slug\":\"bytedance/seedance-2.5/image-to-video\",\"title\":\"Seedance 2.5\",\"description\":\"Seedance 2.5 Image to Video generates videos from a single image URL with optional prompts, customizable duration, resolution, and output format. It supports adding an end image and generating audio to enhance the video output.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"seedance_2_5\",\"input_schema\":null},{\"slug\":\"bytedance/seedance-2.5/reference-to-video\",\"title\":\"Seedance 2.5\",\"description\":\"Seedance 2.5 Reference to Video generates videos from images, videos, or audio inputs with customizable duration, resolution, aspect ratio, and output format. It supports image-to-video and video-to-video transformations, allowing creative control through prompts and audio integration.\",\"operation_type\":[\"image2video\",\"video2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"seedance_2_5\",\"input_schema\":null},{\"slug\":\"bytedance/seedance-2.5/text-to-video\",\"title\":\"Seedance 2.5\",\"description\":\"Generates videos up to 30 seconds from text, image, video, or audio.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"seedance_2_0\",\"input_schema\":null},{\"slug\":\"bytedance/seedance-2.5/video-edit\",\"title\":\"Seedance 2.5\",\"description\":\"Generate videos from text, images, video, and audio references, with clips up to 30 seconds.\\nAnimate images, edit or extend existing footage, and generate audio alongside your video.\",\"operation_type\":[\"video2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"seedance_2_5\",\"input_schema\":null},{\"slug\":\"bytedance/seedance-2.5/video-extend\",\"title\":\"Seedance 2.5\",\"description\":\"Seedance 2.5 Video Extend generates extended video content from an input video URL and text prompt, supporting up to 30 seconds duration and optional audio or image inputs. It outputs videos in 480p or 720p resolution with mp4 or mov format, allowing control over audio generation and multiple media inputs.\",\"operation_type\":[\"video2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"seedance_2_5\",\"input_schema\":null},{\"slug\":\"higgsfield/ads-studio/v1.0\",\"title\":\"Ads Studio\",\"description\":\"From a simple brief to ready-to-use ads. Bring your product, describe your vision, and let Ads Studio handle the creative.\",\"operation_type\":[\"text2image\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"higgsfield/ai-influencer\",\"title\":\"AI Influencer\",\"description\":\"Create one AI influencer character sheet. Human and animal modes. $0.05 per sheet.\",\"operation_type\":[\"image_edit\",\"text2image\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":true,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"higgsfield-ai/soul/standard\",\"title\":\"Soul Standard\",\"description\":\"Generates fashion and lifestyle photos from text, with style presets for editorial and social content.\",\"operation_type\":[\"text2image\"],\"output_type\":\"image\",\"base_credits\":\"1.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"higgsfield-ai/soul/v2/image-to-image\",\"title\":\"Soul 2\",\"description\":\"Generate images from a reference image with Soul 2.\",\"operation_type\":[\"image_edit\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"higgsfield-ai/soul/v2/standard\",\"title\":\"Soul 2\",\"description\":\"Generates realistic portraits and fashion images, with natural textures and curated editorial styles.\",\"operation_type\":[\"text2image\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"higgsfield/cinema-studio/4.0\",\"title\":\"Cinema Studio 4.0\",\"description\":\"Generates cinematic videos up to 30 seconds with automatic scene direction.\",\"operation_type\":[\"video2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":true,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"higgsfield/genjutsu-light/motion-transfer/v1.0\",\"title\":\"Genjutsu Light\",\"description\":\"Transfer motion to reference characters and scenes. Uses the first 15 seconds of the source video and preserves source audio.\",\"operation_type\":[\"video2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"higgsfield/genjutsu-light/object-swap/v1.0\",\"title\":\"Genjutsu Light\",\"description\":\"Replace objects, characters or clothes using reference images. Uses the first 15 seconds of the source video and preserves source audio.\",\"operation_type\":[\"video2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"higgsfield/genjutsu/motion-transfer/v1.0\",\"title\":\"Genjutsu\",\"description\":\"Swaps characters, locations, and styles in a video, keeping its motion.\",\"operation_type\":[\"video2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"higgsfield/genjutsu/object-swap/v1.0\",\"title\":\"Genjutsu\",\"description\":\"One video. Endless ways to reimagine it.\",\"operation_type\":[\"video2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"higgsfield/genjutsu/restyle/v1.0\",\"title\":\"Genjutsu\",\"description\":\"Restyle a video with a selected visual preset while preserving its motion and source audio.\",\"operation_type\":[\"video2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"ideogram/v4.0\",\"title\":\"Ideogram 4.0\",\"description\":\"Generates and edits images with multilingual text for posters, packaging and other graphic layouts.\",\"operation_type\":[\"image_edit\",\"text2image\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"kling-video/motion-control/pro\",\"title\":\"Kling 2.6\",\"description\":\"Kling 2.6 Motion Control (Pro) generates videos by animating a source image using the motion from a provided video. Users can control character orientation and choose to retain the original video's sound for customized video creation.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling2_6_motion_control\",\"input_schema\":null},{\"slug\":\"kling-video/motion-control/std\",\"title\":\"Kling 2.6\",\"description\":\"Kling 2.6 Motion Control (Standard) generates videos by animating a source image using motion from a reference video. Users provide an image URL and a video URL, with options to keep the original sound and align character orientation to either the image or video.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling2_6_motion_control\",\"input_schema\":null},{\"slug\":\"kling-video/o3/first-last-frame\",\"title\":\"Kling O3\",\"description\":\"Generates and edits videos using image or video references, multi-shot scenes and native sound.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling_o3_flf\",\"input_schema\":null},{\"slug\":\"kling-video/o3/image-reference\",\"title\":\"Kling O3\",\"description\":\"Kling O3 Image Reference generates videos from one or multiple images using customizable prompts and settings like duration, aspect ratio, and sound. It supports both single and multi-shot workflows with options for intelligent or customized shot types.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling_o3_image_reference\",\"input_schema\":null},{\"slug\":\"kling-video/o3/video-edit\",\"title\":\"Kling O3\",\"description\":\"Kling O3 Video Edit generates edited videos from a single input video URL and optional images or elements, guided by a text prompt. Users can select modes including standard, professional, or 4K to customize output quality.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling_video_edit\",\"input_schema\":null},{\"slug\":\"kling-video/o3/video-reference\",\"title\":\"Kling O3\",\"description\":\"Kling O3 Video Reference generates videos based on a text prompt and a single reference video URL. Users can customize duration, aspect ratio, and optionally include images or elements to influence the output.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling_video_reference\",\"input_schema\":null},{\"slug\":\"kling-video/omni/first-last-frame\",\"title\":\"Kling Omni\",\"description\":\"Generates and edits videos using image or video references and controls for start and end frames.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling_omni_flf\",\"input_schema\":null},{\"slug\":\"kling-video/omni/image-reference\",\"title\":\"Kling Omni\",\"description\":\"Kling Omni Image Reference generates videos from images and text prompts, allowing customization of duration, aspect ratio, and elements. It supports modes for standard or professional output, making it suitable for creating dynamic video content from static images.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling_omni_image_reference\",\"input_schema\":null},{\"slug\":\"kling-video/omni/video-edit\",\"title\":\"Kling Omni\",\"description\":\"Kling Omni Video Edit enables video generation from a single input video URL combined with text prompts and optional images or elements. Users can select between standard and pro modes to customize the editing process.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling_video_edit\",\"input_schema\":null},{\"slug\":\"kling-video/omni/video-reference\",\"title\":\"Kling Omni\",\"description\":\"Kling Omni Video Reference generates videos from a single input video URL combined with a text prompt and optional images or elements. It supports customizable duration and aspect ratios, enabling creative video synthesis based on reference footage.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling_video_reference\",\"input_schema\":null},{\"slug\":\"kling-video/v2.5-turbo/pro/image-to-video\",\"title\":\"Kling 2.5 Turbo Pro\",\"description\":\"Kling 2.5 Turbo Pro converts a single image into a short video clip using a text prompt to guide the animation style. Users can specify video duration, CFG scale for prompt adherence, and provide negative prompts to refine output.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"kling-video/v2.5-turbo/pro/text-to-video\",\"title\":\"Kling 2.5 Turbo Pro\",\"description\":\"Provides high-end text-to-video output featuring seamless movement, cinematic-quality imagery, and standout prompt fidelity\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"kling-video/v2.5-turbo/standard/image-to-video\",\"title\":\"Kling 2.5 Turbo Standard\",\"description\":\"Generates videos from text prompts and images, with fast generation and precise prompt control.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"kling-video/v2.6/pro/image-to-video\",\"title\":\"Kling 2.6 Pro\",\"description\":\"Kling 2.6 Pro Image to Video generates short videos from a single image URL using a text prompt to guide the transformation. Users can customize video duration, aspect ratio, sound inclusion, and CFG scale to control creativity and output style.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling2_6\",\"input_schema\":null},{\"slug\":\"kling-video/v2.6/pro/text-to-video\",\"title\":\"Kling 2.6 Pro\",\"description\":\"Generates videos and sound from text or images, including dialogue, sound effects and ambience.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling2_6\",\"input_schema\":null},{\"slug\":\"kling-video/v3.0/4k/image-to-video\",\"title\":\"Kling 3.0 4k\",\"description\":\"Kling 3.0 4K converts a single image URL into a video up to 15 seconds long, with optional sound generation and multi-shot or multi-prompt support. Users can customize duration, prompts, and configuration scale to influence the video output.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling3_0\",\"input_schema\":null},{\"slug\":\"kling-video/v3.0/4k/text-to-video\",\"title\":\"Kling 3.0\",\"description\":\"Generates 4K multi-shot videos from text or images, with optional sound.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling3_0\",\"input_schema\":null},{\"slug\":\"kling-video/v3.0/pro/image-to-video\",\"title\":\"Kling 3.0 Pro\",\"description\":\"Kling 3.0 Image to Video (Pro) generates videos from a single image URL with optional sound and customizable duration up to 15 seconds. It supports multi-shot sequences with multiple prompts and fine-tuning via CFG scale for creative video outputs.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling3_0\",\"input_schema\":null},{\"slug\":\"kling-video/v3.0/pro/text-to-video\",\"title\":\"Kling 3.0 Pro\",\"description\":\"Kling 3.0 Text to Video (Pro) generates videos from text prompts with customizable duration, aspect ratio, and sound options. It supports multi-shot sequences and fine-tuning via CFG scale for creative video outputs.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling3_0\",\"input_schema\":null},{\"slug\":\"kling-video/v3.0/std/image-to-video\",\"title\":\"Kling 3.0 Standard\",\"description\":\"Kling 3.0 Standard converts a single image URL into a video clip with optional sound and customizable duration up to 15 seconds. Users can enhance the output with prompts, multiple shots, and control the CFG scale for creative variation.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling3_0\",\"input_schema\":null},{\"slug\":\"kling-video/v3.0/std/text-to-video\",\"title\":\"Kling 3.0 Standard\",\"description\":\"Generates multi-shot videos from text or images, with native audio and durations up to 15 seconds.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling3_0\",\"input_schema\":null},{\"slug\":\"kling-video/v3.0-turbo/image-to-video\",\"title\":\"Kling 3.0 Turbo\",\"description\":\"Kling 3.0 Turbo converts a single image into a short video clip using a text prompt to guide the animation. Users can specify the video duration between 3 to 15 seconds and choose between 720p or 1080p resolution for output.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling3_0_turbo\",\"input_schema\":null},{\"slug\":\"kling-video/v3.0-turbo/text-to-video\",\"title\":\"Kling 3.0 Turbo\",\"description\":\"Kling 3.0 Turbo generates videos from text prompts, allowing customization of duration (3 to 15 seconds), resolution (720p or 1080p), and aspect ratio (16:9, 9:16, or 1:1). This variant focuses on efficient text-to-video creation with flexible output settings.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling3_0_turbo\",\"input_schema\":null},{\"slug\":\"kling-video/v3/motion-control/pro\",\"title\":\"Kling 3.0\",\"description\":\"Kling 3.0 Motion Control (Pro) generates videos by animating a source image according to the motion in a provided video. Users can control character orientation and choose to retain the original video's sound for customized motion-driven video creation.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling3_0_motion_control\",\"input_schema\":null},{\"slug\":\"kling-video/v3/motion-control/std\",\"title\":\"Kling 3.0\",\"description\":\"Kling 3.0 Motion Control (Standard) generates videos by animating a source image according to the motion in a provided video. Users can control character orientation and choose to retain the original video's sound for customized video creation.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"kling3_0_motion_control\",\"input_schema\":null},{\"slug\":\"kling-video/v4.0/image-to-video\",\"title\":\"Kling 4.0\",\"description\":\"Animate images with Kling 4.0. Guide the video with a starting image, reference images, or an ending frame, and generate clips up to 30 seconds long in 720p or 1080p.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"kling-video/v4.0/reference-to-video\",\"title\":\"Kling 4.0\",\"description\":\"Create videos with Kling 4.0 using image and video references. Combine a text prompt with reference images, videos, or elements to guide clips up to 30 seconds long in 720p or 1080p.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"kling-video/v4.0/text-to-video\",\"title\":\"Kling 4.0\",\"description\":\"Create videos with Kling 4.0 from text, images, and video references. Generate up to 30-second clips in 1080p, guide keyframes, and edit existing videos.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"kling-video/v4.0/video-edit\",\"title\":\"Kling 4.0\",\"description\":\"\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"lightricks/ltx-2.5/image-to-video/fast\",\"title\":\"LTX-2.5 Fast\",\"description\":\"LTX-2.5 Fast Image to Video on Runware with native audio and optional camera movement.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"lightricks/ltx-2.5/image-to-video/pro\",\"title\":\"LTX-2.5 Pro\",\"description\":\"LTX-2.5 Pro Image to Video on Runware with native audio and optional camera movement.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"lightricks/ltx-2.5/text-to-video/fast\",\"title\":\"LTX-2.5 Fast\",\"description\":\"Generates videos from text or images with native audio, camera motion controls and 4K resolution.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"lightricks/ltx-2.5/text-to-video/pro\",\"title\":\"LTX-2.5 Pro\",\"description\":\"Generates videos from text or images with native audio, camera motion controls and 1080p output.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"marketing-studio/image\",\"title\":\"Marketing Studio Image\",\"description\":\"Creates and edits campaign images up to 4K from text or images.\",\"operation_type\":[\"image_edit\",\"text2image\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_image\",\"input_schema\":null},{\"slug\":\"marketing-studio/image/flare\",\"title\":\"Marketing Studio Image\",\"description\":\"Generate and edit Marketing Studio images with GPT Image 2.5 Flare.\",\"operation_type\":[\"image_edit\",\"text2image\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_image\",\"input_schema\":null},{\"slug\":\"marketing-studio/image/sunburst\",\"title\":\"Marketing Studio Image\",\"description\":\"Generate and edit Marketing Studio images with GPT Image 2.5 Sunburst.\",\"operation_type\":[\"image_edit\",\"text2image\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_image\",\"input_schema\":null},{\"slug\":\"minimax/h3/image-to-video\",\"title\":\"MiniMax H3\",\"description\":\"MiniMax H3 / Hailuo-03 preview integration using Video Generation V2.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"minimax_h3\",\"input_schema\":null},{\"slug\":\"minimax/h3/reference-to-video\",\"title\":\"MiniMax H3\",\"description\":\"MiniMax H3 generates videos from reference images or videos using Video Generation V2. Users provide prompts, reference media URLs, and optional audio to create videos up to 15 seconds with customizable resolution and aspect ratio.\",\"operation_type\":[\"image2video\",\"video2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"minimax_h3\",\"input_schema\":null},{\"slug\":\"minimax/h3/text-to-video\",\"title\":\"MiniMax H3\",\"description\":\"Generates 2K videos up to 15 seconds using text, image, video, and optional audio reference files.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"minimax_h3\",\"input_schema\":null},{\"slug\":\"minimax/hailuo-2.3/standard/image-to-video\",\"title\":\"MiniMax Hailuo 2.3 Standard\",\"description\":\"MiniMax Hailuo 2.3 Standard converts a single image into a short video clip of 6 or 10 seconds based on a text prompt. Users provide an image URL and optional prompt optimization to guide the video generation process.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"minimax/hailuo-2.3/standard/text-to-video\",\"title\":\"MiniMax Hailuo 2.3 Standard\",\"description\":\"Generates short videos from text or images with fluid body motion and natural facial expressions.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"pixverse/v6/image-to-video\",\"title\":\"PixVerse V6\",\"description\":\"PixVerse V6 Image to Video on Runware with optional native synchronized audio.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"pixverse/v6/text-to-video\",\"title\":\"PixVerse V6\",\"description\":\"Generates videos from text or images with native sound and control over the first and last frames.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"recraft/v4.1/pro/text-to-image\",\"title\":\"Recraft V4.1 Pro\",\"description\":\"Recraft V4.1 Pro generates images from text prompts with customizable resolution, aspect ratio, output format, and color options. Users can specify background and palette colors to tailor the visual style of the output.\",\"operation_type\":[\"text2image\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"recraft_v4_1\",\"input_schema\":null},{\"slug\":\"recraft/v4.1/text-to-image\",\"title\":\"Recraft V4.1\",\"description\":\"Generates images and illustrations using custom palettes and background colors to fit your brand.\",\"operation_type\":[\"text2image\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"recraft_v4_1\",\"input_schema\":null},{\"slug\":\"recraft/v4.1/utility/pro/text-to-image\",\"title\":\"Recraft V4.1 Utility Pro\",\"description\":\"Recraft V4.1 Utility Pro generates images from text prompts with customizable resolution, aspect ratio, output format, and color options. Users can specify background colors and a palette of colors to influence the image creation process.\",\"operation_type\":[\"text2image\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"recraft_v4_1\",\"input_schema\":null},{\"slug\":\"recraft/v4.1/utility/text-to-image\",\"title\":\"Recraft V4.1 Utility\",\"description\":\"Recraft V4.1 Utility generates images from text prompts with customizable resolution, aspect ratio, output format, and color options including background and palette colors. This variant focuses on utility features for precise control over image attributes.\",\"operation_type\":[\"text2image\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"recraft_v4_1\",\"input_schema\":null},{\"slug\":\"soul-id\",\"title\":\"Soul ID\",\"description\":\"\",\"operation_type\":[\"character\"],\"output_type\":\"image\",\"base_credits\":\"40.0000\",\"is_workflow\":false,\"fnf_job_set_type\":null,\"input_schema\":null},{\"slug\":\"wan/v2.6/image-to-video\",\"title\":\"Wan 2.6\",\"description\":\"Wan 2.6 - Image to Video. Configured Alibaba route; cloned from wan-26/image-to-video.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"wan/v2.6/reference-to-video\",\"title\":\"Wan 2.6\",\"description\":\"Wan 2.6 - Reference to Video. Configured Alibaba route; cloned from wan-26/references-to-video.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"wan/v2.6/text-to-video\",\"title\":\"Wan 2.6\",\"description\":\"Generates multi-shot videos from text or images with native sound and optional video references.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"wan/v2.7/image-to-video\",\"title\":\"Wan 2.7\",\"description\":\"Wan 2.7 - Image to Video. Configured Alibaba route; cloned from wan-27/image-to-video.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"wan/v2.7/reference-to-video\",\"title\":\"Wan 2.7\",\"description\":\"Wan 2.7 - Reference to Video. Configured Alibaba route; cloned from wan-27/reference-to-video.\",\"operation_type\":[\"image2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"wan/v2.7/text-to-video\",\"title\":\"Wan 2.7\",\"description\":\"Generates videos from text or images with native audio and consistent characters across scenes.\",\"operation_type\":[\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"generic_video\",\"input_schema\":null},{\"slug\":\"xai/grok-imagine-image-2.0\",\"title\":\"Grok Imagine 2.0\",\"description\":\"Generates images and makes precise edits while preserving image details and visual consistency.\",\"operation_type\":[\"image_edit\",\"text2image\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"grok_image\",\"input_schema\":null},{\"slug\":\"xai/grok-imagine-video/v1.5/reference-to-video\",\"title\":\"Grok Imagine Video 1.5\",\"description\":\"Creates videos from text prompts or still images, with 1080p resolution and clips up to 15 seconds.\",\"operation_type\":[\"image2video\",\"text2video\"],\"output_type\":\"video\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"grok_video_v15\",\"input_schema\":null},{\"slug\":\"z-image/turbo\",\"title\":\"Z-Image Turbo\",\"description\":\"Generates images quickly with clear Chinese and English text rendering and PNG output up to 2K.\",\"operation_type\":[\"text2image\"],\"output_type\":\"image\",\"base_credits\":\"0.0000\",\"is_workflow\":false,\"fnf_job_set_type\":\"text2image\",\"input_schema\":null}]}"
+            }
+        },
+        {
+            "request": {
+                "method": "POST",
+                "url": "https://platform.higgsfield.ai/files/generate-upload-url",
+                "signature": "4503f53a1f1f26e66fcdfcea32a29b4e",
+                "signature_v2": "f9b2dc06d17a42c3798af0b480688fb0",
+                "headers": {
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                },
+                "body": {
+                    "content_type": "image/jpeg"
+                }
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "server": [
+                        "cloudflare"
+                    ],
+                    "vary": [
+                        "Origin"
+                    ],
+                    "x-correlation-id": [
+                        "2bdb73db3c924f68a90ac4e53dcbd32a"
+                    ],
+                    "x-process-time": [
+                        "0.010080451989779249"
+                    ],
+                    "set-cookie": [
+                        "[redacted]"
+                    ],
+                    "expect-ct": [
+                        "max-age=86400, enforce"
+                    ],
+                    "referrer-policy": [
+                        "same-origin"
+                    ],
+                    "x-content-type-options": [
+                        "nosniff"
+                    ],
+                    "x-frame-options": [
+                        "SAMEORIGIN"
+                    ],
+                    "x-xss-protection": [
+                        "1; mode=block"
+                    ],
+                    "content-encoding": [
+                        "gzip"
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\"public_url\":\"https://d3snorpfx4xhv8.cloudfront.net/2b0cc7c2-23f9-44ea-a3ae-a724b57216ec/330cc682-8272-4e78-8ea3-2c3f3691fab6.jpeg\",\"upload_url\":\"https://fnf-api-input-prod-20250414194641741400000002.s3.amazonaws.com/2b0cc7c2-23f9-44ea-a3ae-a724b57216ec/330cc682-8272-4e78-8ea3-2c3f3691fab6.jpeg?X-Amz-Signature=redacted\",\"content_type\":\"image/jpeg\",\"upload_headers\":{\"Content-Type\":\"image/jpeg\",\"x-amz-tagging\":\"retention=temporary\"}}"
+            }
+        },
+        {
+            "request": {
+                "method": "PUT",
+                "url": "https://fnf-api-input-prod-20250414194641741400000002.s3.amazonaws.com/2b0cc7c2-23f9-44ea-a3ae-a724b57216ec/330cc682-8272-4e78-8ea3-2c3f3691fab6.jpeg?X-Amz-Signature=redacted",
+                "signature": "b04a5d34d416f88a7b097087a8880af8",
+                "signature_v2": "dbdda5d260daf9cc65abdd88f7977543",
+                "headers": {
+                    "content-type": [
+                        "image/jpeg"
+                    ],
+                    "x-amz-tagging": [
+                        "retention=temporary"
+                    ]
+                },
+                "body": "[binary body, 60085 bytes, xxh128 72ef23e2fc2a8858174b377a422d262d]"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "x-amz-id-2": [
+                        "2h8L58AASkPIs4MSD7Dum4s7TPtCnuy2gsvRBo9PdstEOc1MIBdP+crHu/xauCEgYI4qx0YLH6KcJgQr6xImk4IZOF1B5lEf"
+                    ],
+                    "x-amz-request-id": [
+                        "8JMQGJ3J05PTJDAF"
+                    ],
+                    "server": [
+                        "AmazonS3"
+                    ],
+                    "x-amz-expiration": [
+                        "expiry-date=\"Tue, 03 Nov 2026 00:00:00 GMT\", rule-id=\"Delete after 7 days\""
+                    ],
+                    "x-amz-server-side-encryption": [
+                        "AES256"
+                    ],
+                    "etag": [
+                        "\"36fa7fb30bb410ff0ddf783350cea18e\""
+                    ],
+                    "x-amz-checksum-crc64nvme": [
+                        "7Oa6sfFaoT4="
+                    ],
+                    "x-amz-checksum-type": [
+                        "FULL_OBJECT"
+                    ],
+                    "content-length": [
+                        "0"
+                    ]
+                },
+                "body_format": "json",
+                "body": ""
+            }
+        },
+        {
+            "request": {
+                "method": "POST",
+                "url": "https://platform.higgsfield.ai/kling-video/v2.5-turbo/standard/image-to-video",
+                "signature": "c04fa1150126472b6f4133b08ce676f8",
+                "signature_v2": "e7f5c0fee346cbae78ee9364247c29a8",
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                },
+                "body": "{\"image_url\":\"https:\\/\\/d3snorpfx4xhv8.cloudfront.net\\/2b0cc7c2-23f9-44ea-a3ae-a724b57216ec\\/330cc682-8272-4e78-8ea3-2c3f3691fab6.jpeg\",\"prompt\":\"Slowly zoom into the scene\",\"duration\":5}"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "server": [
+                        "cloudflare"
+                    ],
+                    "vary": [
+                        "Origin"
+                    ],
+                    "x-correlation-id": [
+                        "e456b6e712434823991b09b71c486334"
+                    ],
+                    "x-process-time": [
+                        "0.09040198399452493"
+                    ],
+                    "set-cookie": [
+                        "[redacted]"
+                    ],
+                    "expect-ct": [
+                        "max-age=86400, enforce"
+                    ],
+                    "referrer-policy": [
+                        "same-origin"
+                    ],
+                    "x-content-type-options": [
+                        "nosniff"
+                    ],
+                    "x-frame-options": [
+                        "SAMEORIGIN"
+                    ],
+                    "x-xss-protection": [
+                        "1; mode=block"
+                    ],
+                    "content-encoding": [
+                        "gzip"
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\"status\":\"queued\",\"request_id\":\"a375e318-8a18-460a-b08e-c612f48b6b1d\",\"status_url\":\"https://api.higgsfield.ai/requests/a375e318-8a18-460a-b08e-c612f48b6b1d/status\",\"cancel_url\":\"https://api.higgsfield.ai/requests/a375e318-8a18-460a-b08e-c612f48b6b1d/cancel\",\"expires_after\":604800}"
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "url": "https://platform.higgsfield.ai/requests/a375e318-8a18-460a-b08e-c612f48b6b1d/status",
+                "signature": "af60b816e9cf1c2dcc547faa1968f9ea",
+                "signature_v2": "3cc2d4cb6cfb98ad4b278370c368689a",
+                "headers": {
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                }
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "server": [
+                        "cloudflare"
+                    ],
+                    "vary": [
+                        "Origin"
+                    ],
+                    "x-correlation-id": [
+                        "e6c23553b18740f69fb25d83c184c684"
+                    ],
+                    "x-process-time": [
+                        "0.014406614005565643"
+                    ],
+                    "set-cookie": [
+                        "[redacted]"
+                    ],
+                    "expect-ct": [
+                        "max-age=86400, enforce"
+                    ],
+                    "referrer-policy": [
+                        "same-origin"
+                    ],
+                    "x-content-type-options": [
+                        "nosniff"
+                    ],
+                    "x-frame-options": [
+                        "SAMEORIGIN"
+                    ],
+                    "x-xss-protection": [
+                        "1; mode=block"
+                    ],
+                    "content-encoding": [
+                        "gzip"
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\"status\":\"queued\",\"request_id\":\"a375e318-8a18-460a-b08e-c612f48b6b1d\",\"status_url\":\"https://api.higgsfield.ai/requests/a375e318-8a18-460a-b08e-c612f48b6b1d/status\",\"cancel_url\":\"https://api.higgsfield.ai/requests/a375e318-8a18-460a-b08e-c612f48b6b1d/cancel\"}"
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "url": "https://platform.higgsfield.ai/requests/a375e318-8a18-460a-b08e-c612f48b6b1d/status",
+                "signature": "af60b816e9cf1c2dcc547faa1968f9ea",
+                "signature_v2": "3cc2d4cb6cfb98ad4b278370c368689a",
+                "headers": {
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                }
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "server": [
+                        "cloudflare"
+                    ],
+                    "vary": [
+                        "Origin"
+                    ],
+                    "x-correlation-id": [
+                        "51a3459d84194fb0b5879ade95e34822"
+                    ],
+                    "x-process-time": [
+                        "0.015082924990565516"
+                    ],
+                    "set-cookie": [
+                        "[redacted]"
+                    ],
+                    "expect-ct": [
+                        "max-age=86400, enforce"
+                    ],
+                    "referrer-policy": [
+                        "same-origin"
+                    ],
+                    "x-content-type-options": [
+                        "nosniff"
+                    ],
+                    "x-frame-options": [
+                        "SAMEORIGIN"
+                    ],
+                    "x-xss-protection": [
+                        "1; mode=block"
+                    ],
+                    "content-encoding": [
+                        "gzip"
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\"status\":\"completed\",\"request_id\":\"a375e318-8a18-460a-b08e-c612f48b6b1d\",\"status_url\":\"https://api.higgsfield.ai/requests/a375e318-8a18-460a-b08e-c612f48b6b1d/status\",\"cancel_url\":\"https://api.higgsfield.ai/requests/a375e318-8a18-460a-b08e-c612f48b6b1d/cancel\",\"expires_at\":\"2026-11-02T11:15:52.723047+00:00\",\"video\":{\"url\":\"https://d3u0tzju9qaucj.cloudfront.net/2b0cc7c2-23f9-44ea-a3ae-a724b57216ec/a375e318-8a18-460a-b08e-c612f48b6b1d/fb8f54ad-f972-4158-9939-f67de2caad4f.mp4\"}}"
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "url": "https://platform.higgsfield.ai/requests/a375e318-8a18-460a-b08e-c612f48b6b1d/status",
+                "signature": "af60b816e9cf1c2dcc547faa1968f9ea",
+                "signature_v2": "3cc2d4cb6cfb98ad4b278370c368689a",
+                "headers": {
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                }
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "server": [
+                        "cloudflare"
+                    ],
+                    "vary": [
+                        "Origin"
+                    ],
+                    "x-correlation-id": [
+                        "b42b9005e49a4f92860108493ca7d6b1"
+                    ],
+                    "x-process-time": [
+                        "0.0074883680063067"
+                    ],
+                    "set-cookie": [
+                        "[redacted]"
+                    ],
+                    "expect-ct": [
+                        "max-age=86400, enforce"
+                    ],
+                    "referrer-policy": [
+                        "same-origin"
+                    ],
+                    "x-content-type-options": [
+                        "nosniff"
+                    ],
+                    "x-frame-options": [
+                        "SAMEORIGIN"
+                    ],
+                    "x-xss-protection": [
+                        "1; mode=block"
+                    ],
+                    "content-encoding": [
+                        "gzip"
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\"status\":\"completed\",\"request_id\":\"a375e318-8a18-460a-b08e-c612f48b6b1d\",\"status_url\":\"https://api.higgsfield.ai/requests/a375e318-8a18-460a-b08e-c612f48b6b1d/status\",\"cancel_url\":\"https://api.higgsfield.ai/requests/a375e318-8a18-460a-b08e-c612f48b6b1d/cancel\",\"expires_at\":\"2026-11-02T11:15:52.723047+00:00\",\"video\":{\"url\":\"https://d3u0tzju9qaucj.cloudfront.net/2b0cc7c2-23f9-44ea-a3ae-a724b57216ec/a375e318-8a18-460a-b08e-c612f48b6b1d/fb8f54ad-f972-4158-9939-f67de2caad4f.mp4\"}}"
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "url": "https://d3u0tzju9qaucj.cloudfront.net/2b0cc7c2-23f9-44ea-a3ae-a724b57216ec/a375e318-8a18-460a-b08e-c612f48b6b1d/fb8f54ad-f972-4158-9939-f67de2caad4f.mp4",
+                "signature": "a6418c512b5e00cb75d00f8fd7701ab6",
+                "signature_v2": "b3d40c5e98fc37ae8a4522965d68cf2e"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "video/mp4"
+                    ],
+                    "content-length": [
+                        "5260586"
+                    ],
+                    "accept-ranges": [
+                        "bytes"
+                    ],
+                    "server": [
+                        "AmazonS3"
+                    ],
+                    "x-amz-expiration": [
+                        "expiry-date=\"Tue, 03 Nov 2026 00:00:00 GMT\", rule-id=\"Delete after 7 days\""
+                    ],
+                    "last-modified": [
+                        "Mon, 26 Oct 2026 11:15:53 GMT"
+                    ],
+                    "etag": [
+                        "\"abddda2d640302c09c3ba0add0af2fc1\""
+                    ],
+                    "x-amz-version-id": [
+                        "U4uZVao5EFQNC6MQTa3A.86HlCyJQ_1J"
+                    ],
+                    "x-amz-server-side-encryption": [
+                        "AES256"
+                    ],
+                    "via": [
+                        "1.1 85b52c90dfc5f91ad6918c0a4f852704.cloudfront.net (CloudFront)"
+                    ],
+                    "x-cache": [
+                        "Miss from cloudfront"
+                    ],
+                    "x-amz-cf-pop": [
+                        "TXL52-P1"
+                    ],
+                    "x-amz-cf-id": [
+                        "HGgCZ3skGJudupopccqHNAw_quLdsGdNyW5B1V_-Gh90GeoVDdwVpg=="
+                    ]
+                },
+                "body_format": "binary",
+                "body": null,
+                "body_size": 5260586
+            }
+        }
+    ]
+}

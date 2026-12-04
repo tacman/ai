@@ -31,8 +31,8 @@ final class TokenUsageExtractor implements TokenUsageExtractorInterface
 
         $headers = $rawResponse->getHeaders(false);
 
-        $remainingTokensMinute = $headers['x-ratelimit-limit-tokens-minute'][0] ?? null;
-        $remainingTokensMonth = $headers['x-ratelimit-limit-tokens-month'][0] ?? null;
+        $remainingTokensMinute = $headers['x-ratelimit-remaining-tokens-minute'][0] ?? null;
+        $remainingTokensMonth = $headers['x-ratelimit-remaining-tokens-month'][0] ?? null;
 
         $content = $rawResult->getData();
 
@@ -41,6 +41,7 @@ final class TokenUsageExtractor implements TokenUsageExtractorInterface
             remainingTokensMinute: null !== $remainingTokensMinute ? (int) $remainingTokensMinute : null,
             remainingTokensMonth: null !== $remainingTokensMonth ? (int) $remainingTokensMonth : null,
             totalTokens: $content['usage']['total_tokens'] ?? null,
+            model: $content['model'] ?? null,
         );
     }
 }

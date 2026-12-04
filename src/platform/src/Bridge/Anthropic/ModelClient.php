@@ -15,6 +15,7 @@ use Symfony\AI\Platform\Exception\InvalidArgumentException;
 use Symfony\AI\Platform\JsonBodyEncodingTrait;
 use Symfony\AI\Platform\Model;
 use Symfony\AI\Platform\ModelClientInterface;
+use Symfony\AI\Platform\PlatformOptions;
 use Symfony\AI\Platform\Result\RawHttpResult;
 use Symfony\Component\HttpClient\EventSourceHttpClient;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
@@ -27,6 +28,18 @@ final class ModelClient implements ModelClientInterface
     use JsonBodyEncodingTrait;
     use JsonSchemaSanitizerTrait;
     use PromptCachingTrait;
+
+    /**
+     * Anthropic requires a versioned `type` per server tool, so only tools whose
+     * result blocks the converter can round-trip are mapped here. Anything else
+     * stays reachable through the raw `tools` option.
+     *
+     * @var array<string, array{type: string, name: string}>
+     */
+    private const SERVER_TOOLS = [
+        'web_search' => ['type' => 'web_search_20250305', 'name' => 'web_search'],
+        'code_execution' => ['type' => 'code_execution_20250825', 'name' => 'code_execution'],
+    ];
 
     private readonly EventSourceHttpClient $httpClient;
     private readonly string $baseUrl;
@@ -69,6 +82,12 @@ final class ModelClient implements ModelClientInterface
             'content-type' => 'application/json',
         ];
 
+        // Anthropic expects "max_tokens"; an explicit one wins over the canonical option
+        if (isset($options[PlatformOptions::MAX_OUTPUT_TOKENS])) {
+            $options['max_tokens'] ??= $options[PlatformOptions::MAX_OUTPUT_TOKENS];
+            unset($options[PlatformOptions::MAX_OUTPUT_TOKENS]);
+        }
+
         $cacheControl = $this->getCacheControl($this->cacheRetention);
         $payload = $this->injectMessagesCacheControl($payload, $cacheControl);
         $payload = $this->injectSystemCacheControl($payload, $cacheControl);
@@ -76,6 +95,16 @@ final class ModelClient implements ModelClientInterface
         if (isset($options['tools'])) {
             $options['tool_choice'] ??= ['type' => 'auto'];
             $options['tools'] = $this->injectToolsCacheControl($options['tools'], $cacheControl);
+        }
+
+        if (isset($options['server_tools'])) {
+            $serverTools = $this->mapServerTools($options['server_tools']);
+            unset($options['server_tools']);
+
+            if ([] !== $serverTools) {
+                $options['tools'] = array_merge($options['tools'] ?? [], $serverTools);
+                $options['tool_choice'] ??= ['type' => 'auto'];
+            }
         }
 
         // Adaptive thinking enables interleaved thinking on its own; the beta
@@ -102,5 +131,29 @@ final class ModelClient implements ModelClientInterface
             'headers' => $headers,
             'body' => $this->encodeJsonBody(array_merge($options, $payload)),
         ]));
+    }
+
+    /**
+     * @param array<string, array<string, mixed>|bool|null> $serverTools Name => params, `true` for "enabled, no params", falsy to skip
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function mapServerTools(array $serverTools): array
+    {
+        $tools = [];
+
+        foreach ($serverTools as $tool => $params) {
+            if (!$params) {
+                continue;
+            }
+
+            if (!isset(self::SERVER_TOOLS[$tool])) {
+                throw new InvalidArgumentException(\sprintf('Unsupported Anthropic server tool "%s". Supported server tools are "%s". Use the "tools" option to pass an unmapped tool through verbatim.', $tool, implode('", "', array_keys(self::SERVER_TOOLS))));
+            }
+
+            $tools[] = \is_array($params) ? array_merge(self::SERVER_TOOLS[$tool], $params) : self::SERVER_TOOLS[$tool];
+        }
+
+        return $tools;
     }
 }

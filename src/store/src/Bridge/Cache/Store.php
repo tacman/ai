@@ -16,6 +16,7 @@ use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Distance\DistanceCalculator;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
 use Symfony\AI\Store\ManagedStoreInterface;
@@ -51,15 +52,15 @@ final class Store implements ManagedStoreInterface, StoreInterface
         $this->cache->get($this->cacheKey, static fn (): array => []);
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function add(VectorDocumentInterface|array $documents): void
     {
-        if ($documents instanceof VectorDocument) {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
         $existingVectors = $this->cache->get($this->cacheKey, static fn (): array => []);
 
-        $newVectors = array_map(static fn (VectorDocument $document): array => [
+        $newVectors = array_map(static fn (VectorDocumentInterface $document): array => [
             'id' => $document->getId(),
             'vector' => $document->getVector()->getData(),
             'metadata' => $document->getMetadata()->getArrayCopy(),
@@ -131,9 +132,9 @@ final class Store implements ManagedStoreInterface, StoreInterface
 
     /**
      * @param array{
-     *     maxItems?: positive-int,
-     *     filter?: callable(VectorDocument): bool
-     * } $options If maxItems is provided, only the top N results will be returned.
+     *     limit?: positive-int,
+     *     filter?: callable(VectorDocumentInterface): bool
+     * } $options If limit is provided, only the top N results will be returned.
      *            If filter is provided, only documents matching the filter will be considered.
      */
     public function query(QueryInterface $query, array $options = []): iterable
@@ -148,16 +149,23 @@ final class Store implements ManagedStoreInterface, StoreInterface
 
     public function drop(array $options = []): void
     {
-        $this->cache->clear();
+        $this->cache->deleteItem($this->cacheKey);
+    }
+
+    public function count(): int
+    {
+        $documents = $this->cache->get($this->cacheKey, static fn (): array => []);
+
+        return \count($documents);
     }
 
     /**
      * @param array{
-     *     maxItems?: positive-int,
-     *     filter?: callable(VectorDocument): bool,
+     *     limit?: positive-int,
+     *     filter?: callable(VectorDocumentInterface): bool,
      * } $options
      *
-     * @return iterable<VectorDocument>
+     * @return iterable<VectorDocumentInterface>
      */
     private function queryVector(VectorQuery $query, array $options): iterable
     {
@@ -167,7 +175,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
             return;
         }
 
-        $vectorDocuments = array_map(static fn (array $document): VectorDocument => new VectorDocument(
+        $vectorDocuments = array_map(static fn (array $document): VectorDocumentInterface => new VectorDocument(
             id: $document['id'],
             vector: new Vector($document['vector']),
             metadata: new Metadata($document['metadata']),
@@ -177,16 +185,16 @@ final class Store implements ManagedStoreInterface, StoreInterface
             $vectorDocuments = array_values(array_filter($vectorDocuments, $options['filter']));
         }
 
-        yield from $this->distanceCalculator->calculate($vectorDocuments, $query->getVector(), $options['maxItems'] ?? null);
+        yield from $this->distanceCalculator->calculate($vectorDocuments, $query->getVector(), $options['limit'] ?? null);
     }
 
     /**
      * @param array{
-     *     maxItems?: positive-int,
-     *     filter?: callable(VectorDocument): bool,
+     *     limit?: positive-int,
+     *     filter?: callable(VectorDocumentInterface): bool,
      * } $options
      *
-     * @return iterable<VectorDocument>
+     * @return iterable<VectorDocumentInterface>
      */
     private function queryText(TextQuery $query, array $options): iterable
     {
@@ -196,7 +204,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
             return;
         }
 
-        $vectorDocuments = array_map(static fn (array $document): VectorDocument => new VectorDocument(
+        $vectorDocuments = array_map(static fn (array $document): VectorDocumentInterface => new VectorDocument(
             id: $document['id'],
             vector: new Vector($document['vector']),
             metadata: new Metadata($document['metadata']),
@@ -206,7 +214,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
             $vectorDocuments = array_values(array_filter($vectorDocuments, $options['filter']));
         }
 
-        $filteredDocuments = array_filter($vectorDocuments, static function (VectorDocument $doc) use ($query): bool {
+        $filteredDocuments = array_filter($vectorDocuments, static function (VectorDocumentInterface $doc) use ($query): bool {
             $text = strtolower($doc->getMetadata()->getText() ?? '');
 
             foreach ($query->getTexts() as $searchText) {
@@ -218,11 +226,11 @@ final class Store implements ManagedStoreInterface, StoreInterface
             return false;
         });
 
-        $maxItems = $options['maxItems'] ?? null;
+        $limit = $options['limit'] ?? null;
         $count = 0;
 
         foreach ($filteredDocuments as $document) {
-            if (null !== $maxItems && $count >= $maxItems) {
+            if (null !== $limit && $count >= $limit) {
                 break;
             }
 
@@ -233,11 +241,11 @@ final class Store implements ManagedStoreInterface, StoreInterface
 
     /**
      * @param array{
-     *     maxItems?: positive-int,
-     *     filter?: callable(VectorDocument): bool,
+     *     limit?: positive-int,
+     *     filter?: callable(VectorDocumentInterface): bool,
      * } $options
      *
-     * @return iterable<VectorDocument>
+     * @return iterable<VectorDocumentInterface>
      */
     private function queryHybrid(HybridQuery $query, array $options): iterable
     {
@@ -279,11 +287,11 @@ final class Store implements ManagedStoreInterface, StoreInterface
             $mergedResults = array_values(array_filter($mergedResults, $options['filter']));
         }
 
-        $maxItems = $options['maxItems'] ?? null;
+        $limit = $options['limit'] ?? null;
         $count = 0;
 
         foreach ($mergedResults as $document) {
-            if (null !== $maxItems && $count >= $maxItems) {
+            if (null !== $limit && $count >= $limit) {
                 break;
             }
 

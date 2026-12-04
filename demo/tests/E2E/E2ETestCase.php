@@ -75,8 +75,7 @@ abstract class E2ETestCase extends PantherTestCase
     }
 
     /**
-     * Opens one of the use cases, and makes sure its chat starts empty: the chats of the recipe and
-     * the turbo stream bot are stored in the cache, which outlives the browser session.
+     * Opens one of the use cases, and makes sure its chat starts empty.
      */
     protected function visit(string $path): void
     {
@@ -112,7 +111,7 @@ abstract class E2ETestCase extends PantherTestCase
     protected function chat(string $message, string $input = '#chat-message'): void
     {
         $this->type($input, $message);
-        $this->click('.card-footer form button');
+        $this->click('.chat-form button');
     }
 
     /**

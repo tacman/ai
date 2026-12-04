@@ -15,6 +15,7 @@ use Symfony\AI\Platform\Vector\NullVector;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
 use Symfony\AI\Store\ManagedStoreInterface;
@@ -31,8 +32,8 @@ final class Store implements ManagedStoreInterface, StoreInterface
     public function __construct(
         private readonly HttpClientInterface $httpClient,
         private readonly string $collectionName,
-        private readonly int $embeddingsDimension = 1536,
-        private readonly string $embeddingsDistance = 'Cosine',
+        private readonly int $dimensions = 1536,
+        private readonly string $metric = 'Cosine',
         private readonly bool $async = false,
     ) {
     }
@@ -51,15 +52,15 @@ final class Store implements ManagedStoreInterface, StoreInterface
 
         $this->request('PUT', \sprintf('collections/%s', $this->collectionName), [
             'vectors' => [
-                'size' => $this->embeddingsDimension,
-                'distance' => $this->embeddingsDistance,
+                'size' => $this->dimensions,
+                'distance' => $this->metric,
             ],
         ]);
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function add(VectorDocumentInterface|array $documents): void
     {
-        if ($documents instanceof VectorDocument) {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
@@ -67,7 +68,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
             'PUT',
             \sprintf('collections/%s/points', $this->collectionName),
             [
-                'points' => array_map(static fn (VectorDocument $document): array => [
+                'points' => array_map(static fn (VectorDocumentInterface $document): array => [
                     'id' => $document->getId(),
                     'vector' => $document->getVector()->getData(),
                     'payload' => $document->getMetadata()->getArrayCopy(),
@@ -155,6 +156,19 @@ final class Store implements ManagedStoreInterface, StoreInterface
         $this->request('DELETE', \sprintf('collections/%s', $this->collectionName));
     }
 
+    public function count(): int
+    {
+        // the collection info reports an estimated "points_count" derived from segment metadata,
+        // so the dedicated count endpoint is asked for an exact figure instead
+        $response = $this->request(
+            'POST',
+            \sprintf('collections/%s/points/count', $this->collectionName),
+            ['exact' => true],
+        );
+
+        return $response['result']['count'] ?? 0;
+    }
+
     /**
      * @param array<string, mixed> $payload
      * @param array<string, mixed> $queryParameters
@@ -174,7 +188,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
     /**
      * @param array<string, mixed> $data
      */
-    private function convertToVectorDocument(array $data): VectorDocument
+    private function convertToVectorDocument(array $data): VectorDocumentInterface
     {
         $id = $data['id'] ?? throw new InvalidArgumentException('Missing "id" field in the document data.');
 

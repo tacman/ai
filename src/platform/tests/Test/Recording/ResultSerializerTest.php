@@ -41,6 +41,24 @@ final class ResultSerializerTest extends TestCase
         $this->assertSame('sig-1', $result->getSignature());
     }
 
+    public function testTextRoundTripPreservesPhase()
+    {
+        $result = ResultSerializer::fromArray(ResultSerializer::toArray(new TextResult('Hello', phase: 'final_answer')));
+
+        $this->assertInstanceOf(TextResult::class, $result);
+        $this->assertSame('Hello', $result->getContent());
+        $this->assertSame('final_answer', $result->getPhase());
+    }
+
+    public function testTextRecordedWithoutPhaseHasNoPhase()
+    {
+        $result = ResultSerializer::fromArray(['type' => 'text', 'content' => 'Hello', 'signature' => null]);
+
+        $this->assertInstanceOf(TextResult::class, $result);
+        $this->assertSame('Hello', $result->getContent());
+        $this->assertNull($result->getPhase());
+    }
+
     public function testObjectRoundTripWithObject()
     {
         $result = ResultSerializer::fromArray(ResultSerializer::toArray(new ObjectResult((object) ['answer' => 42])));
@@ -57,6 +75,22 @@ final class ResultSerializerTest extends TestCase
 
         $this->assertInstanceOf(ObjectResult::class, $result);
         $this->assertSame(['answer' => 42], $result->getContent());
+    }
+
+    public function testObjectRoundTripKeepsTheAnsweredJson()
+    {
+        $result = ResultSerializer::fromArray(ResultSerializer::toArray(new ObjectResult(['answer' => 42], '{"answer": 42}')));
+
+        $this->assertInstanceOf(ObjectResult::class, $result);
+        $this->assertSame('{"answer": 42}', $result->getText());
+    }
+
+    public function testObjectWithoutRecordedTextHasNoText()
+    {
+        $result = ResultSerializer::fromArray(['type' => 'object', 'is_object' => false, 'content' => '{"answer":42}']);
+
+        $this->assertInstanceOf(ObjectResult::class, $result);
+        $this->assertNull($result->getText());
     }
 
     public function testVectorRoundTrip()
@@ -101,6 +135,46 @@ final class ResultSerializerTest extends TestCase
         $this->assertSame('Hello', $text);
     }
 
+    public function testTextStreamRoundTripPreservesPhase()
+    {
+        $stream = new StreamResult((static function (): \Generator {
+            yield new TextDelta('Hel', 'final_answer');
+            yield new TextDelta('lo');
+        })());
+
+        $result = ResultSerializer::fromArray(ResultSerializer::toArray($stream));
+
+        $this->assertInstanceOf(StreamResult::class, $result);
+
+        $deltas = iterator_to_array($result->getContent(), false);
+
+        $this->assertEquals([new TextDelta('Hel', 'final_answer'), new TextDelta('lo')], $deltas);
+    }
+
+    public function testTextStreamRecordsDeltasWithPhaseAsArrays()
+    {
+        $stream = new StreamResult((static function (): \Generator {
+            yield new TextDelta('Hel', 'final_answer');
+            yield new TextDelta('lo');
+        })());
+
+        $this->assertSame([
+            'type' => 'stream',
+            'deltas' => [
+                ['text' => 'Hel', 'phase' => 'final_answer'],
+                'lo',
+            ],
+        ], ResultSerializer::toArray($stream));
+    }
+
+    public function testTextStreamRecordedAsPlainStringsHasNoPhase()
+    {
+        $result = ResultSerializer::fromArray(['type' => 'stream', 'deltas' => ['Hel', 'lo']]);
+
+        $this->assertInstanceOf(StreamResult::class, $result);
+        $this->assertEquals([new TextDelta('Hel'), new TextDelta('lo')], iterator_to_array($result->getContent(), false));
+    }
+
     public function testRoundTripPreservesScalarAndArrayMetadata()
     {
         $source = new TextResult('Hello');
@@ -138,6 +212,7 @@ final class ResultSerializerTest extends TestCase
             completionTokens: 34,
             cachedTokens: 5,
             totalTokens: 46,
+            model: 'gpt-4o-2024-08-06',
         ));
 
         $usage = ResultSerializer::fromArray(ResultSerializer::toArray($source))->getMetadata()->get('token_usage');
@@ -148,6 +223,36 @@ final class ResultSerializerTest extends TestCase
         $this->assertSame(5, $usage->getCachedTokens());
         $this->assertSame(46, $usage->getTotalTokens());
         $this->assertNull($usage->getThinkingTokens());
+        $this->assertSame('gpt-4o-2024-08-06', $usage->getModel());
+    }
+
+    public function testRoundTripPreservesTokenUsageWithoutModel()
+    {
+        $source = new TextResult('Hello');
+        $source->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 12, totalTokens: 12));
+
+        $usage = ResultSerializer::fromArray(ResultSerializer::toArray($source))->getMetadata()->get('token_usage');
+
+        $this->assertInstanceOf(TokenUsage::class, $usage);
+        $this->assertNull($usage->getModel());
+    }
+
+    public function testRoundTripOfCassetteRecordedBeforeTheModelFieldExisted()
+    {
+        // A cassette written before token usage carried a model has no "model" key at all;
+        // it must still replay rather than trip the envelope type check.
+        $recorded = ResultSerializer::toArray(new TextResult('Hello'));
+        $recorded['metadata']['token_usage'] = [
+            '#type' => 'token_usage',
+            'prompt_tokens' => 12,
+            'total_tokens' => 12,
+        ];
+
+        $usage = ResultSerializer::fromArray($recorded)->getMetadata()->get('token_usage');
+
+        $this->assertInstanceOf(TokenUsage::class, $usage);
+        $this->assertSame(12, $usage->getPromptTokens());
+        $this->assertNull($usage->getModel());
     }
 
     public function testRoundTripPreservesTokenUsageAggregation()

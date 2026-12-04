@@ -15,6 +15,7 @@ use Symfony\AI\Platform\Exception\AuthenticationException;
 use Symfony\AI\Platform\Exception\BadRequestException;
 use Symfony\AI\Platform\Exception\ContentFilterException;
 use Symfony\AI\Platform\Exception\ExceedContextSizeException;
+use Symfony\AI\Platform\Exception\ExceptionInterface;
 use Symfony\AI\Platform\Exception\IncompleteStreamException;
 use Symfony\AI\Platform\Exception\MalformedToolCallException;
 use Symfony\AI\Platform\Exception\MaxOutputTokensException;
@@ -24,6 +25,7 @@ use Symfony\AI\Platform\Exception\ServerException;
 use Symfony\AI\Platform\Model;
 use Symfony\AI\Platform\Result\BinaryResult;
 use Symfony\AI\Platform\Result\CodeExecutionResult;
+use Symfony\AI\Platform\Result\CommentaryResult;
 use Symfony\AI\Platform\Result\ComputerCallResult;
 use Symfony\AI\Platform\Result\CustomToolCallResult;
 use Symfony\AI\Platform\Result\ExecutableCodeResult;
@@ -36,6 +38,9 @@ use Symfony\AI\Platform\Result\MultiPartResult;
 use Symfony\AI\Platform\Result\RawHttpResult;
 use Symfony\AI\Platform\Result\RawResultInterface;
 use Symfony\AI\Platform\Result\ResultInterface;
+use Symfony\AI\Platform\Result\Stream\Delta\CommentaryComplete;
+use Symfony\AI\Platform\Result\Stream\Delta\CommentaryDelta;
+use Symfony\AI\Platform\Result\Stream\Delta\CommentaryStart;
 use Symfony\AI\Platform\Result\Stream\Delta\MetadataDelta;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
 use Symfony\AI\Platform\Result\Stream\Delta\ThinkingComplete;
@@ -45,6 +50,7 @@ use Symfony\AI\Platform\Result\Stream\Delta\ThinkingStart;
 use Symfony\AI\Platform\Result\Stream\Delta\ToolCallComplete;
 use Symfony\AI\Platform\Result\Stream\Delta\ToolCallStart;
 use Symfony\AI\Platform\Result\Stream\Delta\ToolInputDelta;
+use Symfony\AI\Platform\Result\Stream\Delta\WebSearchComplete;
 use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\TextResult;
 use Symfony\AI\Platform\Result\ThinkingResult;
@@ -57,7 +63,7 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
 /**
  * @author Christopher Hertel <mail@christopher-hertel.de>
  *
- * @phpstan-type OutputMessage array{content: array<Refusal|OutputText>, id: string, role: string, type: 'message'}
+ * @phpstan-type OutputMessage array{content: array<Refusal|OutputText>, id: string, role: string, type: 'message', phase?: string|null}
  * @phpstan-type OutputText array{type: 'output_text', text: string, annotations?: Annotation[]}
  * @phpstan-type Annotation UrlCitation|array{type: string}
  * @phpstan-type UrlCitation array{type: 'url_citation', url: string, title?: string, start_index?: int, end_index?: int}
@@ -65,11 +71,11 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
  * @phpstan-type FunctionCall array{id?: string|null, arguments: string, call_id?: string|null, name: string, type: 'function_call'}
  * @phpstan-type Thinking array{summary: list<array{type: string, text?: string}>, id: string, encrypted_content?: string|null}
  * @phpstan-type Error array{code?: string|null, type?: string|null, param?: string|null, message?: string|null}
- * @phpstan-type WebSearchCall array{type: 'web_search_call', id?: string, status?: string, action?: array{type?: string, query?: string, queries?: list<string>}}
+ * @phpstan-type WebSearchCall array{type: 'web_search_call', id?: string, status?: string, action?: array<string, mixed>}
  * @phpstan-type FileSearchCall array{type: 'file_search_call', id?: string, status?: string, queries?: list<string>, results?: list<array<string, mixed>>|null}
  * @phpstan-type CodeInterpreterCall array{type: 'code_interpreter_call', id?: string, status?: string, code?: string|null, outputs?: list<array{type?: string, logs?: string, url?: string}>|null}
  * @phpstan-type ImageGenerationCall array{type: 'image_generation_call', id?: string, status?: string, result?: string|null}
- * @phpstan-type McpCall array{type: 'mcp_call', id?: string, status?: string, server_label?: string, name?: string, arguments?: string, output?: string|null, error?: string|null}
+ * @phpstan-type McpCall array{type: 'mcp_call', id?: string, status?: string, server_label?: string, name?: string, arguments?: string, output?: string|null, error?: string|array{type?: string, code?: int|string, message?: string}|null}
  * @phpstan-type McpListTools array{type: 'mcp_list_tools', id?: string, server_label?: string, tools?: list<array<string, mixed>>}
  * @phpstan-type McpApprovalRequest array{type: 'mcp_approval_request', id?: string, server_label?: string, name?: string, arguments?: string}
  * @phpstan-type ComputerCall array{type: 'computer_call', id?: string, status?: string, call_id?: string, action?: array<string, mixed>, pending_safety_checks?: list<array{id: string, code?: string|null, message?: string|null}>}
@@ -80,6 +86,10 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
 class ResultConverter implements ResultConverterInterface
 {
     private const KEY_OUTPUT = 'output';
+    private const MAX_OUTPUT_TOKENS_MESSAGE = 'Responses API truncated the response after reaching the output token limit. Raise the output token budget (max_output_tokens) or reduce the request scope.';
+
+    // Phase of an assistant message narrating the next step instead of answering
+    private const PHASE_COMMENTARY = 'commentary';
 
     public function supports(Model $model): bool
     {
@@ -91,15 +101,14 @@ class ResultConverter implements ResultConverterInterface
         $response = $result->getObject();
 
         if (401 === $response->getStatusCode()) {
-            $errorMessage = json_decode($response->getContent(false), true)['error']['message'];
-            throw new AuthenticationException($errorMessage);
+            throw new AuthenticationException($this->extractErrorMessage($response) ?? 'Authentication failed (HTTP 401).');
         }
 
         if (400 === $response->getStatusCode()) {
-            $error = json_decode($response->getContent(false), true)['error'] ?? [];
-            $errorMessage = $error['message'] ?? 'Bad Request';
+            $errorCode = json_decode($response->getContent(false), true)['error']['code'] ?? null;
+            $errorMessage = $this->extractErrorMessage($response) ?? 'Bad Request';
 
-            if ('context_length_exceeded' === ($error['code'] ?? null)
+            if ('context_length_exceeded' === $errorCode
                 || str_contains($errorMessage, 'exceeds the context window')
                 || str_contains($errorMessage, 'max_model_len')
             ) {
@@ -110,13 +119,11 @@ class ResultConverter implements ResultConverterInterface
         }
 
         if (429 === $response->getStatusCode()) {
-            $errorMessage = json_decode($response->getContent(false), true)['error']['message'] ?? null;
-            throw new RateLimitExceededException($this->extractRateLimitReset($response), $errorMessage);
+            throw new RateLimitExceededException($this->extractRateLimitReset($response), $this->extractErrorMessage($response));
         }
 
         if (($code = $response->getStatusCode()) >= 500) {
-            $errorMessage = json_decode($response->getContent(false), true)['error']['message'] ?? null;
-            throw new ServerException($code, $errorMessage);
+            throw new ServerException($code, $this->extractErrorMessage($response));
         }
 
         if ($options['stream'] ?? false) {
@@ -127,8 +134,18 @@ class ResultConverter implements ResultConverterInterface
             return new StreamResult($this->convertStream($result));
         }
 
-        $data = $result->getData();
+        return $this->convertData($result->getData());
+    }
 
+    /**
+     * Converts an already decoded response body, e.g. one line of a finished batch's result file.
+     *
+     * @param array<string, mixed> $data
+     *
+     * @throws ExceptionInterface
+     */
+    public function convertData(array $data): ResultInterface
+    {
         if (isset($data['error']['code']) && 'content_filter' === $data['error']['code']) {
             throw new ContentFilterException($data['error']['message']);
         }
@@ -141,20 +158,29 @@ class ResultConverter implements ResultConverterInterface
             throw new RuntimeException('Response does not contain output.');
         }
 
+        $incompleteReason = null;
+        if ('incomplete' === ($data['status'] ?? null)) {
+            $incompleteReason = self::normalizeIncompleteReason($data['incomplete_details']['reason'] ?? null);
+        }
+
+        $lastItemType = null;
+        if ([] !== $data[self::KEY_OUTPUT]) {
+            $lastItemType = $data[self::KEY_OUTPUT][array_key_last($data[self::KEY_OUTPUT])]['type'] ?? null;
+        }
+
+        if ('max_output_tokens' === $incompleteReason && \in_array($lastItemType, ['function_call', 'custom_tool_call'], true)) {
+            throw new MaxOutputTokensException(self::MAX_OUTPUT_TOKENS_MESSAGE);
+        }
+
         $results = $this->convertOutputArray($data[self::KEY_OUTPUT]);
 
         if (!$this->containsContent($results)) {
-            if ('incomplete' === ($data['status'] ?? null)) {
-                $reason = $data['incomplete_details']['reason'] ?? 'unknown';
-                if (!\is_string($reason) || '' === $reason) {
-                    $reason = 'unknown';
+            if (null !== $incompleteReason) {
+                if ('max_output_tokens' === $incompleteReason) {
+                    throw new MaxOutputTokensException(self::MAX_OUTPUT_TOKENS_MESSAGE);
                 }
 
-                if ('max_output_tokens' === $reason) {
-                    throw new MaxOutputTokensException('Responses API truncated the response after reaching the output token limit. Raise the output token budget (max_output_tokens) or reduce the request scope.');
-                }
-
-                throw new RuntimeException(\sprintf('Responses API response is incomplete (%s) and contains no content.', $reason));
+                throw new RuntimeException(\sprintf('Responses API response is incomplete (%s) and contains no content.', $incompleteReason));
             }
 
             throw new RuntimeException('Response does not contain any content.');
@@ -179,6 +205,15 @@ class ResultConverter implements ResultConverterInterface
     protected function extractRateLimitReset(ResponseInterface $response): ?int
     {
         return null;
+    }
+
+    private function extractErrorMessage(ResponseInterface $response): ?string
+    {
+        $data = json_decode($response->getContent(false), true);
+        // Non-conforming gateways (e.g. FastAPI-based) report the reason under "detail".
+        $errorMessage = $data['error']['message'] ?? $data['detail'] ?? null;
+
+        return \is_string($errorMessage) && '' !== $errorMessage ? $errorMessage : null;
     }
 
     /**
@@ -230,6 +265,10 @@ class ResultConverter implements ResultConverterInterface
     private function containsContent(array $results): bool
     {
         foreach ($results as $result) {
+            if ($result instanceof CommentaryResult) {
+                continue;
+            }
+
             if (!$result instanceof ThinkingResult || null !== $result->getContent()) {
                 return true;
             }
@@ -303,7 +342,13 @@ class ResultConverter implements ResultConverterInterface
         $queries = $action['queries'] ?? [];
         $query = $action['query'] ?? ($queries[0] ?? null);
 
-        return [new WebSearchResult($query, $item['id'] ?? null, $item['status'] ?? null, $queries)];
+        return [new WebSearchResult(
+            $query,
+            $item['id'] ?? null,
+            $item['status'] ?? null,
+            $queries,
+            json_encode($item, \JSON_THROW_ON_ERROR),
+        )];
     }
 
     /**
@@ -399,12 +444,17 @@ class ResultConverter implements ResultConverterInterface
      */
     private function convertMcpCall(array $item): array
     {
+        $error = $item['error'] ?? null;
+        if (\is_array($error)) {
+            $error = $error['message'] ?? json_encode($error, \JSON_THROW_ON_ERROR);
+        }
+
         return [new McpCallResult(
             $item['server_label'] ?? '',
             $item['name'] ?? '',
             $item['arguments'] ?? null,
             $item['output'] ?? null,
-            $item['error'] ?? null,
+            $error,
             $item['id'] ?? null,
             $item['status'] ?? null,
         )];
@@ -454,11 +504,22 @@ class ResultConverter implements ResultConverterInterface
         )];
     }
 
+    private static function normalizeIncompleteReason(mixed $reason): string
+    {
+        return \is_string($reason) && '' !== $reason ? $reason : 'unknown';
+    }
+
     private function convertStream(RawResultInterface|RawHttpResult $result): \Generator
     {
         $currentThinking = null;
-        /** @var array<string, ToolCall> $toolCalls */
-        $toolCalls = [];
+        // Decoded at response.completed, after a response.incomplete cut would have thrown
+        /** @var list<FunctionCall> $functionCallItems */
+        $functionCallItems = [];
+        $currentCommentary = null;
+        /** @var array<string, true> $commentaryItems */
+        $commentaryItems = [];
+        /** @var array<string, string> $textPhases */
+        $textPhases = [];
         // Announced function calls, keyed by output item id, so the argument deltas of an item
         // can be attributed to the call id that ToolCallStart was emitted with
         /** @var array<string, array{id: string, name: string}> $announcedToolCalls */
@@ -503,13 +564,10 @@ class ResultConverter implements ResultConverterInterface
             }
 
             if ('response.incomplete' === $type) {
-                $reason = $event['response']['incomplete_details']['reason'] ?? 'unknown';
-                if (!\is_string($reason) || '' === $reason) {
-                    $reason = 'unknown';
-                }
+                $reason = self::normalizeIncompleteReason($event['response']['incomplete_details']['reason'] ?? null);
 
                 if ('max_output_tokens' === $reason) {
-                    throw new MaxOutputTokensException('Responses API truncated the response after reaching the output token limit. Raise the output token budget (max_output_tokens) or reduce the request scope.');
+                    throw new MaxOutputTokensException(self::MAX_OUTPUT_TOKENS_MESSAGE);
                 }
 
                 throw new RuntimeException(\sprintf('Responses API response is incomplete (%s).', $reason));
@@ -519,8 +577,44 @@ class ResultConverter implements ResultConverterInterface
                 yield $this->getTokenUsageExtractor()->fromDataArray($event['response']);
             }
 
+            // Deltas only carry the item id, so the phase is taken from the announcing item
+            if ('response.output_item.added' === $type
+                && 'message' === ($event['item']['type'] ?? null)
+                && self::PHASE_COMMENTARY === ($event['item']['phase'] ?? null)
+                && isset($event['item']['id'])
+            ) {
+                $commentaryItems[$event['item']['id']] = true;
+            }
+
+            if ('response.output_item.added' === $type
+                && 'message' === ($event['item']['type'] ?? null)
+                && \is_string($event['item']['phase'] ?? null)
+                && self::PHASE_COMMENTARY !== $event['item']['phase']
+                && isset($event['item']['id'])
+            ) {
+                $textPhases[$event['item']['id']] = $event['item']['phase'];
+            }
+
             if (str_contains($type, 'output_text') && isset($event['delta'])) {
-                yield new TextDelta($event['delta']);
+                if (isset($commentaryItems[$event['item_id'] ?? ''])) {
+                    if (null === $currentCommentary) {
+                        $currentCommentary = '';
+                        yield new CommentaryStart();
+                    }
+                    $currentCommentary .= $event['delta'];
+                    yield new CommentaryDelta($event['delta']);
+                } else {
+                    yield new TextDelta($event['delta'], $textPhases[$event['item_id'] ?? ''] ?? null);
+                }
+            }
+
+            if ('response.output_item.done' === $type && isset($commentaryItems[$event['item']['id'] ?? ''])) {
+                unset($commentaryItems[$event['item']['id']]);
+
+                if (null !== $currentCommentary) {
+                    yield new CommentaryComplete($currentCommentary);
+                    $currentCommentary = null;
+                }
             }
 
             if ('response.reasoning_summary_text.delta' === $type && isset($event['delta'])) {
@@ -567,8 +661,13 @@ class ResultConverter implements ResultConverterInterface
             if ('response.output_item.done' === $type && \is_array($event['item'] ?? null) && 'function_call' === ($event['item']['type'] ?? null)) {
                 /** @var FunctionCall $item */
                 $item = $event['item'];
-                $toolCall = $this->convertFunctionCall($item);
-                $toolCalls[$toolCall->getId()] = $toolCall;
+                $functionCallItems[] = $item;
+            }
+
+            if ('response.output_item.done' === $type && \is_array($event['item'] ?? null) && 'web_search_call' === ($event['item']['type'] ?? null)) {
+                /** @var WebSearchCall $item */
+                $item = $event['item'];
+                yield new WebSearchComplete($this->convertWebSearchCall($item)[0]);
             }
 
             // The full reasoning item (including encrypted_content when requested
@@ -585,13 +684,13 @@ class ResultConverter implements ResultConverterInterface
 
             $sawResponseCompleted = true;
             [$toolCallResult] = $this->extractFunctionCalls($event['response'][self::KEY_OUTPUT] ?? []);
+            if (null === $toolCallResult) {
+                [$toolCallResult] = $this->extractFunctionCalls($functionCallItems);
+            }
 
-            if ($toolCallResult) {
+            if (null !== $toolCallResult) {
                 $sawToolCallComplete = true;
                 yield new ToolCallComplete($toolCallResult->getContent());
-            } elseif ([] !== $toolCalls) {
-                $sawToolCallComplete = true;
-                yield new ToolCallComplete(array_values($toolCalls));
             }
         }
 
@@ -613,25 +712,22 @@ class ResultConverter implements ResultConverterInterface
      */
     private function extractFunctionCalls(array $output): array
     {
-        $functionCalls = [];
+        $toolCalls = [];
         foreach ($output as $key => $item) {
             if ('function_call' === ($item['type'] ?? null)) {
-                $functionCalls[] = $item;
+                $toolCall = $this->convertFunctionCall($item);
+                $toolCalls[$toolCall->getId()] = $toolCall;
                 unset($output[$key]);
             }
         }
 
-        $toolCallResult = $functionCalls ? new ToolCallResult(
-            array_map($this->convertFunctionCall(...), $functionCalls)
-        ) : null;
-
-        return [$toolCallResult, $output];
+        return [[] !== $toolCalls ? new ToolCallResult(array_values($toolCalls)) : null, $output];
     }
 
     /**
      * @param OutputMessage $output
      *
-     * @return \Generator<TextResult>
+     * @return \Generator<TextResult|CommentaryResult>
      */
     private function convertOutputMessage(array $output): \Generator
     {
@@ -647,7 +743,14 @@ class ResultConverter implements ResultConverterInterface
             return;
         }
 
-        $result = new TextResult($content['text']);
+        // Narration and answer are both plain output text, only the phase tells them apart
+        if (self::PHASE_COMMENTARY === ($output['phase'] ?? null)) {
+            yield new CommentaryResult($content['text']);
+
+            return;
+        }
+
+        $result = new TextResult($content['text'], null, $output['phase'] ?? null);
 
         $citations = $this->extractCitations($content['annotations'] ?? []);
         if ([] !== $citations) {

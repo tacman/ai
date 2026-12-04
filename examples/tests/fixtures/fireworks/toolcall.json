@@ -1,0 +1,138 @@
+{
+    "interactions": [
+        {
+            "request": {
+                "method": "GET",
+                "url": "https://api.fireworks.ai/v1/accounts/fireworks/models/kimi-k3",
+                "signature": "9416ce4c5cfdd9e019d4e5c76c58a252",
+                "signature_v2": "e0952f57ca0a274d991353dacac2cacf",
+                "headers": {
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                }
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "grpc-metadata-content-type": [
+                        "application/grpc"
+                    ],
+                    "vary": [
+                        "Origin"
+                    ],
+                    "via": [
+                        "1.1 google"
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\n  \"baseModelDetails\": {\n    \"checkpointFormat\": \"HUGGINGFACE\",\n    \"defaultPrecision\": \"FP8\",\n    \"huggingfaceFiles\": [],\n    \"modelType\": \"kimi_linear\",\n    \"moe\": true,\n    \"parameterCount\": \"2780913302112\",\n    \"supportsFireattention\": true,\n    \"supportsMtp\": false,\n    \"tunable\": false,\n    \"worldSize\": 1\n  },\n  \"calibrated\": false,\n  \"cluster\": \"\",\n  \"contextLength\": 1048576,\n  \"conversationConfig\": {\n    \"style\": \"\",\n    \"system\": \"\",\n    \"template\": \"\"\n  },\n  \"createTime\": \"2026-07-19T17:50:09.542588Z\",\n  \"defaultDraftModel\": \"\",\n  \"defaultDraftTokenCount\": 0,\n  \"defaultSamplingParams\": {},\n  \"deployedModelRefs\": [],\n  \"deprecationDate\": null,\n  \"description\": \"Kimi K3 is Kimi’s most capable flagship model to date, with 2.8 trillion parameters. It is built on Kimi Delta Attention (KDA), a hybrid linear attention mechanism, and Attention Residuals, with native visual understanding and a 1M-token context window. It is the world’s first open-source model in the 3-trillion-parameter class, designed for frontier intelligence scenarios including long-horizon coding, knowledge work, and reasoning.\",\n  \"displayName\": \"Kimi K3\",\n  \"enableVisionEncoderTuning\": false,\n  \"encryptionState\": \"ENCRYPTION_STATE_PLAINTEXT\",\n  \"fineTuningJob\": \"\",\n  \"githubUrl\": \"\",\n  \"huggingFaceUrl\": \"https://huggingface.co/moonshotai/Kimi-K3\",\n  \"importedFrom\": \"\",\n  \"kind\": \"HF_BASE_MODEL\",\n  \"name\": \"accounts/fireworks/models/kimi-k3\",\n  \"peftDetails\": {\n    \"baseModel\": \"\",\n    \"baseModelType\": \"\",\n    \"mergeAddonModelName\": \"\",\n    \"r\": 0,\n    \"targetModules\": []\n  },\n  \"public\": true,\n  \"rlLoraTunable\": false,\n  \"rlTunable\": false,\n  \"serverlessModes\": [],\n  \"snapshotType\": \"FULL_SNAPSHOT\",\n  \"state\": \"READY\",\n  \"status\": {\n    \"code\": \"OK\",\n    \"message\": \"\"\n  },\n  \"supervisedLoraTunable\": true,\n  \"supportsImageInput\": true,\n  \"supportsLora\": true,\n  \"supportsServerless\": true,\n  \"supportsServerlessTraining\": false,\n  \"supportsTools\": true,\n  \"teftDetails\": null,\n  \"trainingContextLength\": 65536,\n  \"updateTime\": \"2026-08-28T22:31:48.375402Z\",\n  \"useHfApplyChatTemplate\": true,\n  \"useTrainingV2\": true\n}"
+            }
+        },
+        {
+            "request": {
+                "method": "POST",
+                "url": "https://api.fireworks.ai/inference/v1/chat/completions",
+                "signature": "84797b02caf00a81634de3a40049c84a",
+                "signature_v2": "92fbefa047bda3055c8015e2dbb3ba55",
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                },
+                "body": "{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"clock\",\"description\":\"Provides the current date and time.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}],\"messages\":[{\"role\":\"user\",\"content\":\"How many days until next Christmas?\"}],\"model\":\"accounts\\/fireworks\\/models\\/kimi-k3\"}"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "content-length": [
+                        "832"
+                    ],
+                    "fireworks-backend-server-time-to-first-token": [
+                        "0.347"
+                    ],
+                    "fireworks-prompt-tokens": [
+                        "157"
+                    ],
+                    "fireworks-server-processing-time": [
+                        "2.165"
+                    ],
+                    "fireworks-server-time-to-first-token": [
+                        "0.655"
+                    ],
+                    "server": [
+                        "istio-envoy"
+                    ],
+                    "vary": [
+                        "Origin"
+                    ],
+                    "x-ratelimit-over-limit": [
+                        "no"
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\"id\":\"chatcmpl-800c74f4\",\"choices\":[{\"index\":0,\"message\":{\"content\":null,\"tool_calls\":[{\"index\":0,\"id\":\"call_a51f28bede7a4469b3cc1686\",\"type\":\"function\",\"function\":{\"name\":\"clock\",\"arguments\":\"{}\"}}],\"role\":\"assistant\",\"reasoning_content\":\"The user is asking how many days until next Christmas. I need to know today's date first. Let me use the clock tool to get the current date and time.\"},\"finish_reason\":\"tool_calls\",\"logprobs\":null,\"raw_output\":null}],\"created\":1792713498,\"model\":\"accounts/fireworks/models/kimi-k3\",\"service_tier\":null,\"system_fingerprint\":null,\"object\":\"chat.completion\",\"usage\":{\"prompt_tokens\":157,\"completion_tokens\":66,\"total_tokens\":223,\"prompt_tokens_details\":{\"cached_tokens\":0},\"completion_tokens_details\":{\"accepted_prediction_tokens\":null,\"reasoning_tokens\":33,\"rejected_prediction_tokens\":null}}}"
+            }
+        },
+        {
+            "request": {
+                "method": "POST",
+                "url": "https://api.fireworks.ai/inference/v1/chat/completions",
+                "signature": "792ea81a3a1d9a04d9c69a9be189035b",
+                "signature_v2": "65b2964c418eab31f7203ad72216083d",
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                },
+                "body": "{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"clock\",\"description\":\"Provides the current date and time.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}],\"messages\":[{\"role\":\"user\",\"content\":\"How many days until next Christmas?\"},{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call_a51f28bede7a4469b3cc1686\",\"type\":\"function\",\"function\":{\"name\":\"clock\",\"arguments\":\"{}\"}}]},{\"role\":\"tool\",\"content\":\"Current date is 2026-10-22 (YYYY-MM-DD) and the time is 23:58:17 (HH:MM:SS).\",\"tool_call_id\":\"call_a51f28bede7a4469b3cc1686\"}],\"model\":\"accounts\\/fireworks\\/models\\/kimi-k3\"}"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "content-length": [
+                        "884"
+                    ],
+                    "fireworks-backend-server-time-to-first-token": [
+                        "0.313"
+                    ],
+                    "fireworks-prompt-tokens": [
+                        "250"
+                    ],
+                    "fireworks-server-processing-time": [
+                        "4.442"
+                    ],
+                    "fireworks-server-time-to-first-token": [
+                        "0.616"
+                    ],
+                    "server": [
+                        "istio-envoy"
+                    ],
+                    "vary": [
+                        "Origin"
+                    ],
+                    "x-ratelimit-over-limit": [
+                        "no"
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\"id\":\"chatcmpl-59f59432\",\"choices\":[{\"index\":0,\"message\":{\"content\":\"Today is October 22, 2026, and Christmas falls on December 25, 2026.\\n\\n**64 days** until Christmas! 🎄\",\"role\":\"assistant\",\"reasoning_content\":\"Current date is 2026-10-22. Next Christmas is 2026-12-25. Days until: from Oct 22 to Dec 25.\\n\\nOct 22 to Oct 31: 9 days. November: 30. Dec 25: 25. Total 9+30+25 = 64 days.\\n\\nIf including today? Standard \\\"days until\\\" = 64 days.\"},\"finish_reason\":\"stop\",\"logprobs\":null,\"raw_output\":null}],\"created\":1792713500,\"model\":\"accounts/fireworks/models/kimi-k3\",\"service_tier\":null,\"system_fingerprint\":null,\"object\":\"chat.completion\",\"usage\":{\"prompt_tokens\":250,\"completion_tokens\":129,\"total_tokens\":379,\"prompt_tokens_details\":{\"cached_tokens\":0},\"completion_tokens_details\":{\"accepted_prediction_tokens\":null,\"reasoning_tokens\":84,\"rejected_prediction_tokens\":null}}}"
+            }
+        }
+    ]
+}

@@ -11,14 +11,8 @@
 
 namespace Symfony\AI\McpBundle;
 
-use Mcp\Capability\Attribute\McpPrompt;
-use Mcp\Capability\Attribute\McpResource;
-use Mcp\Capability\Attribute\McpResourceTemplate;
-use Mcp\Capability\Attribute\McpTool;
-use Mcp\Capability\Registry;
-use Mcp\Capability\Registry\Loader\LoaderInterface;
-use Mcp\Client as McpSdkClient;
 use Mcp\Client\Builder as McpSdkClientBuilder;
+use Mcp\Client\Client as McpSdkClient;
 use Mcp\Client\Handler\Notification\LoggingNotificationHandler;
 use Mcp\Client\Handler\Request\ElicitationRequestHandler;
 use Mcp\Client\Handler\Request\ListRootsRequestHandler;
@@ -29,13 +23,21 @@ use Mcp\Schema\ClientCapabilities;
 use Mcp\Schema\Enum\CacheScope;
 use Mcp\Schema\Enum\ProtocolVersion;
 use Mcp\Schema\Icon;
-use Mcp\Server;
 use Mcp\Server\Builder;
+use Mcp\Server\Capability\Attribute\McpPrompt;
+use Mcp\Server\Capability\Attribute\McpResource;
+use Mcp\Server\Capability\Attribute\McpResourceTemplate;
+use Mcp\Server\Capability\Attribute\McpTool;
+use Mcp\Server\Capability\Registry;
+use Mcp\Server\Capability\Registry\Loader\LoaderInterface;
 use Mcp\Server\Handler\Notification\NotificationHandlerInterface;
 use Mcp\Server\Handler\Request\RequestHandlerInterface;
+use Mcp\Server\Server;
+use Mcp\Server\Session\FileSessionLock;
 use Mcp\Server\Session\FileSessionStore;
 use Mcp\Server\Session\InMemorySessionStore;
 use Mcp\Server\Session\Psr16SessionStore;
+use Mcp\Server\Session\SymfonyLockSessionLock;
 use Mcp\Server\Stateless\RequestStateCodec;
 use Mcp\Server\Subscription\InMemoryNotificationBus;
 use Mcp\Server\Subscription\NotificationBusInterface;
@@ -114,6 +116,9 @@ final class McpBundle extends AbstractBundle
 
         $builder->registerForAutoconfiguration(NotificationHandlerInterface::class)
             ->addTag('mcp.notification_handler');
+
+        // Always registered: the recipe imports the "mcp" routes whatever the configuration.
+        $this->configureRouting($config['servers'], $builder);
 
         if ([] === $config['servers'] && [] === $config['clients']) {
             return;
@@ -320,7 +325,6 @@ final class McpBundle extends AbstractBundle
         $this->registerServerLocator('mcp.server_locator.builder', array_keys($servers), 'builder', $container);
         $this->registerServerLocator('mcp.server_locator.registry', array_keys($servers), 'registry', $container);
 
-        $this->configureRouting($servers, $container);
         $this->configureCommands($servers, $container);
         $this->configureProfiler($servers, $container);
     }
@@ -357,7 +361,6 @@ final class McpBundle extends AbstractBundle
     {
         $registryId = \sprintf('mcp.server.%s.registry', $name);
         $builderId = \sprintf('mcp.server.%s.builder', $name);
-        $sessionId = $this->configureSessionStore($name, $server['session'], $container);
 
         $container->register($registryId, Registry::class)
             ->setArguments([$this->registryDispatcher($name, $server['subscriptions']), new Reference('logger')])
@@ -376,13 +379,22 @@ final class McpBundle extends AbstractBundle
             ->addMethodCall('setInstructions', [$server['instructions']])
             ->addMethodCall('setEventDispatcher', [new Reference('event_dispatcher')])
             ->addMethodCall('setRegistry', [new Reference($registryId)])
-            ->addMethodCall('setSession', [new Reference($sessionId)])
             ->addMethodCall('addRequestHandlers', [new TaggedIteratorArgument('mcp.request_handler')])
             ->addMethodCall('addNotificationHandlers', [new TaggedIteratorArgument('mcp.notification_handler')])
             ->addMethodCall('addLoaders', [new TaggedIteratorArgument('mcp.loader')])
             ->addMethodCall('setLogger', [new Reference('logger')])
             ->addTag('mcp.server.builder', ['server' => $name])
             ->addTag('monolog.logger', ['channel' => 'mcp']);
+
+        if ('none' !== $server['session']['store']) {
+            $container->getDefinition($builderId)
+                ->addMethodCall('setSession', [new Reference($this->configureSessionStore($name, $server['session'], $container))]);
+        }
+
+        if ($server['session']['lock']['enabled']) {
+            $container->getDefinition($builderId)
+                ->addMethodCall('setSessionLock', [new Reference($this->configureSessionLock($name, $server['session'], $container))]);
+        }
 
         $this->configureProtocolVersions($server['protocol_versions'], $builderId, $container);
         $this->configureModernEra($name, $server, $builderId, $container);
@@ -397,7 +409,7 @@ final class McpBundle extends AbstractBundle
         }
 
         $container->register(\sprintf('mcp.server.%s.middleware_factory', $name), MiddlewareFactory::class)
-            ->setArguments([$server['http']['allowed_hosts']]);
+            ->setArguments([$server['http']['allowed_hosts'], $server['http']['allowed_origins']]);
 
         $container->register(\sprintf('mcp.server.%s.controller', $name), McpController::class)
             ->setArguments([
@@ -408,6 +420,8 @@ final class McpBundle extends AbstractBundle
                 new Reference('mcp.psr17_factory'),
                 new Reference(\sprintf('mcp.server.%s.middleware_factory', $name)),
                 new Reference('logger'),
+                $server['http']['max_body_bytes'],
+                new Reference('security.token_storage', ContainerBuilder::NULL_ON_INVALID_REFERENCE),
             ])
             ->setPublic(true)
             ->addTag('controller.service_arguments')
@@ -707,9 +721,9 @@ final class McpBundle extends AbstractBundle
 
             $session = $server['session'];
             $key = match ($session['store']) {
-                'file' => 'file:'.($session['directory'] ?? '%kernel.cache_dir%/mcp-sessions/'.$name),
-                'cache' => 'cache:'.$session['cache_pool'].':'.($session['prefix'] ?? 'mcp-'.$name.'-'),
-                'framework' => 'framework:'.($session['prefix'] ?? 'mcp-'.$name.'-'),
+                'file' => 'file:'.$this->sessionDirectory($name, $session),
+                'cache' => 'cache:'.$session['cache_pool'].':'.$this->sessionPrefix($name, $session),
+                'framework' => 'framework:'.$this->sessionPrefix($name, $session),
                 default => null,
             };
 
@@ -794,12 +808,12 @@ final class McpBundle extends AbstractBundle
     }
 
     /**
-     * @param array{store: string, directory: string|null, cache_pool: string, prefix: string|null, ttl: int} $session
+     * @param array{store: string, directory: string|null, cache_pool: string, prefix: string|null, ttl: int, lock: array{enabled: bool, factory: string|null, timeout: float, ttl: float}} $session
      */
     private function configureSessionStore(string $name, array $session, ContainerBuilder $container): string
     {
         $id = \sprintf('mcp.server.%s.session.store', $name);
-        $prefix = $session['prefix'] ?? \sprintf('mcp-%s-', $name);
+        $prefix = $this->sessionPrefix($name, $session);
 
         if ('memory' === $session['store']) {
             $container->register($id, InMemorySessionStore::class)
@@ -825,8 +839,56 @@ final class McpBundle extends AbstractBundle
         }
 
         $container->register($id, FileSessionStore::class)
-            ->setArguments([$session['directory'] ?? '%kernel.cache_dir%/mcp-sessions/'.$name, $session['ttl']]);
+            ->setArguments([$this->sessionDirectory($name, $session), $session['ttl']]);
 
         return $id;
+    }
+
+    /**
+     * @param array{store: string, directory: string|null, cache_pool: string, prefix: string|null, ttl: int, lock: array{enabled: bool, factory: string|null, timeout: float, ttl: float}} $session
+     */
+    private function configureSessionLock(string $name, array $session, ContainerBuilder $container): string
+    {
+        $id = \sprintf('mcp.server.%s.session.lock', $name);
+
+        if (null !== $session['lock']['factory']) {
+            $container->register($id, SymfonyLockSessionLock::class)
+                ->setArguments([
+                    new Reference($session['lock']['factory']),
+                    $session['lock']['timeout'],
+                    $session['lock']['ttl'],
+                    $this->sessionPrefix($name, $session).'session-',
+                    new Reference('logger'),
+                ])
+                ->addTag('monolog.logger', ['channel' => 'mcp']);
+
+            return $id;
+        }
+
+        $container->register($id, FileSessionLock::class)
+            ->setArguments([
+                $this->sessionDirectory($name, $session),
+                $session['lock']['timeout'],
+                new Reference('logger'),
+            ])
+            ->addTag('monolog.logger', ['channel' => 'mcp']);
+
+        return $id;
+    }
+
+    /**
+     * @param array{directory: string|null, ...} $session
+     */
+    private function sessionDirectory(string $name, array $session): string
+    {
+        return $session['directory'] ?? '%kernel.cache_dir%/mcp-sessions/'.$name;
+    }
+
+    /**
+     * @param array{prefix: string|null, ...} $session
+     */
+    private function sessionPrefix(string $name, array $session): string
+    {
+        return $session['prefix'] ?? \sprintf('mcp-%s-', $name);
     }
 }

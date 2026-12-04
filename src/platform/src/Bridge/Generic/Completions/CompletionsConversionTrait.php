@@ -13,6 +13,7 @@ namespace Symfony\AI\Platform\Bridge\Generic\Completions;
 
 use Symfony\AI\Platform\Exception\IncompleteStreamException;
 use Symfony\AI\Platform\Exception\MalformedToolCallException;
+use Symfony\AI\Platform\Exception\MaxOutputTokensException;
 use Symfony\AI\Platform\Exception\RateLimitExceededException;
 use Symfony\AI\Platform\Exception\RuntimeException;
 use Symfony\AI\Platform\Exception\ServerException;
@@ -42,12 +43,16 @@ trait CompletionsConversionTrait
 {
     use FinishReasonAwareTrait;
 
+    private const TOOL_CALL_TRUNCATED_MESSAGE = 'Model truncated the response inside a tool call after reaching the output token limit. Raise the output token budget or reduce the request scope.';
+
     protected function convertStream(RawResultInterface $result): \Generator
     {
         $toolCalls = [];
+        $sawToolCallComplete = false;
         $reasoning = '';
         $sawChunk = false;
         $finishReason = null;
+        $usage = null;
 
         foreach ($result->getDataStream() as $data) {
             if (isset($data['error'])) {
@@ -70,7 +75,7 @@ trait CompletionsConversionTrait
             $sawChunk = true;
 
             // A non-null finish_reason on the leading choice marks the terminal content chunk.
-            // It is null on every non-final chunk, and a trailing usage-only chunk has choices: [].
+            // It is null on every non-final chunk, yet OpenRouter repeats it on the trailing usage chunk.
             // With n > 1 every choice terminates in its own chunk; the leading one wins, matching
             // the buffered path where the metadata of the first choice surfaces on the result.
             if (null !== ($data['choices'][0]['finish_reason'] ?? null)) {
@@ -78,15 +83,23 @@ trait CompletionsConversionTrait
             }
 
             if (isset($data['usage'])) {
-                yield $this->convertStreamUsage($data['usage']);
+                // Usage describes the whole request, even when reported on multiple chunks.
+                $usage = $this->convertStreamUsage($data['usage'], $data['model'] ?? null);
             }
+
+            yield from $this->yieldChunkMetadata($data);
 
             if ($this->streamIsToolCall($data)) {
                 yield from $this->yieldToolCallDeltas($toolCalls, $data);
                 $toolCalls = $this->convertStreamToToolCalls($toolCalls, $data);
             }
 
-            if ([] !== $toolCalls && $this->isToolCallsStreamFinished($data)) {
+            if (!$sawToolCallComplete && [] !== $toolCalls && $this->isToolCallsStreamFinished($data)) {
+                if ('length' === ($data['choices'][0]['finish_reason'] ?? null)) {
+                    throw new MaxOutputTokensException(self::TOOL_CALL_TRUNCATED_MESSAGE);
+                }
+
+                $sawToolCallComplete = true;
                 yield new ToolCallComplete(array_map($this->convertToolCall(...), $toolCalls));
             }
 
@@ -99,6 +112,10 @@ trait CompletionsConversionTrait
 
         if ($sawChunk && null === $finishReason) {
             throw new IncompleteStreamException('Completions stream ended before a finish reason was received.');
+        }
+
+        if (null !== $usage) {
+            yield $usage;
         }
 
         // Emitted last so the reason never precedes the visible deltas of the chunk that carried it:
@@ -135,11 +152,27 @@ trait CompletionsConversionTrait
     }
 
     /**
+     * Extension point for the provider-specific payload a stream chunk carries beyond the
+     * OpenAI-compatible schema, e.g. Albert reporting the carbon footprint of the call.
+     *
+     * What is yielded here is promoted to result metadata and skipped from the visible stream
+     * by {@see \Symfony\AI\Platform\Metadata\StreamListener}.
+     *
+     * @param array<string, mixed> $data The decoded chunk
+     *
+     * @return \Generator<MetadataDelta>
+     */
+    protected function yieldChunkMetadata(array $data): \Generator
+    {
+        yield from [];
+    }
+
+    /**
      * @param array<string, mixed> $usage
      */
-    protected function convertStreamUsage(array $usage): TokenUsage
+    protected function convertStreamUsage(array $usage, ?string $model = null): TokenUsage
     {
-        return (new TokenUsageExtractor())->extractFromArray($usage);
+        return (new TokenUsageExtractor())->extractFromArray($usage, $model);
     }
 
     /**
@@ -194,10 +227,18 @@ trait CompletionsConversionTrait
         foreach ($data['choices'][0]['delta']['tool_calls'] ?? [] as $i => $toolCall) {
             $index = $toolCall['index'] ?? $i;
 
+            $id = $toolCalls[$index]['id'] ?? '';
+            $name = $toolCalls[$index]['function']['name'] ?? '';
+
             if (isset($toolCall['id']) && '' !== $toolCall['id']) {
-                yield new ToolCallStart($toolCall['id'], $toolCall['function']['name']);
-            } elseif (isset($toolCall['function']['arguments'])) {
-                yield new ToolInputDelta($toolCalls[$index]['id'] ?? '', $toolCalls[$index]['function']['name'] ?? '', $toolCall['function']['arguments']);
+                $id = $toolCall['id'];
+                $name = $toolCall['function']['name'];
+                yield new ToolCallStart($id, $name);
+            }
+
+            // The start chunk may carry arguments too, e.g. the opening "{" from llama.cpp
+            if (isset($toolCall['function']['arguments']) && '' !== $toolCall['function']['arguments']) {
+                yield new ToolInputDelta($id, $name, $toolCall['function']['arguments']);
             }
         }
     }
@@ -215,7 +256,7 @@ trait CompletionsConversionTrait
      */
     protected function isToolCallsStreamFinished(array $data): bool
     {
-        return isset($data['choices'][0]['finish_reason']) && 'tool_calls' === $data['choices'][0]['finish_reason'];
+        return null !== ($data['choices'][0]['finish_reason'] ?? null);
     }
 
     /**
@@ -223,8 +264,8 @@ trait CompletionsConversionTrait
      *     index: int,
      *     message: array{
      *         role: 'assistant',
-     *         content: ?string,
-     *         tool_calls: list<array{
+     *         content?: ?string,
+     *         tool_calls?: list<array{
      *             id: string,
      *             type: 'function',
      *             function: array{
@@ -240,12 +281,22 @@ trait CompletionsConversionTrait
      */
     protected function convertChoice(array $choice): ToolCallResult|TextResult
     {
-        if ('tool_calls' === $choice['finish_reason']) {
+        if ([] !== ($choice['message']['tool_calls'] ?? [])) {
+            if ('length' === $choice['finish_reason']) {
+                throw new MaxOutputTokensException(self::TOOL_CALL_TRUNCATED_MESSAGE);
+            }
+
             return $this->withFinishReason(new ToolCallResult(array_map([$this, 'convertToolCall'], $choice['message']['tool_calls'])), FinishReasonMapper::map($choice['finish_reason']));
         }
 
-        if (\in_array($choice['finish_reason'], ['stop', 'length'], true)) {
+        // LiteLLM-style gateways report structured output as finish_reason "tool_calls" but place the
+        // payload in message.content; the branch above already ruled out an actual tool call.
+        if ('tool_calls' === $choice['finish_reason'] && isset($choice['message']['content'])) {
             return $this->withFinishReason(new TextResult($choice['message']['content']), FinishReasonMapper::map($choice['finish_reason']));
+        }
+
+        if (\in_array($choice['finish_reason'], ['stop', 'length'], true)) {
+            return $this->withFinishReason(new TextResult($choice['message']['content'] ?? ''), FinishReasonMapper::map($choice['finish_reason']));
         }
 
         throw new RuntimeException(\sprintf('Unsupported finish reason "%s".', $choice['finish_reason']));

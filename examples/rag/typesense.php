@@ -30,7 +30,7 @@ require_once dirname(__DIR__).'/bootstrap.php';
 // initialize the store
 $store = StoreFactory::create(
     collection: 'movies',
-    endpoint: env('TYPESENSE_HOST'),
+    endpoint: 'http://127.0.0.1:8108',
     apiKey: env('TYPESENSE_API_KEY'),
     httpClient: http_client(),
 );
@@ -66,3 +66,5 @@ $messages = new MessageBag(
 $result = $agent->call($messages);
 
 echo $result->asText().\PHP_EOL;
+
+$store->drop();

@@ -26,10 +26,8 @@ $messages = new MessageBag(
 );
 
 $result = $agent->call($messages, [
-    'tools' => [[
-        'type' => 'code_execution_20250825',
-        'name' => 'code_execution',
-    ]],
+    'server_tools' => ['code_execution' => true],
+    'max_tokens' => 4096,
 ]);
 
 foreach ($result->asMultiPart() as $part) {

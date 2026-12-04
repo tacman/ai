@@ -12,9 +12,14 @@
 namespace Symfony\AI\Platform\Result\Stream;
 
 use Symfony\AI\Platform\Message\AssistantMessage;
+use Symfony\AI\Platform\Message\Content\Commentary;
 use Symfony\AI\Platform\Message\Content\ContentInterface;
 use Symfony\AI\Platform\Message\Content\Text;
 use Symfony\AI\Platform\Message\Content\Thinking;
+use Symfony\AI\Platform\Message\Content\WebSearch;
+use Symfony\AI\Platform\Result\Stream\Delta\CommentaryComplete;
+use Symfony\AI\Platform\Result\Stream\Delta\CommentaryDelta;
+use Symfony\AI\Platform\Result\Stream\Delta\CommentaryStart;
 use Symfony\AI\Platform\Result\Stream\Delta\DeltaInterface;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
 use Symfony\AI\Platform\Result\Stream\Delta\ThinkingComplete;
@@ -23,6 +28,7 @@ use Symfony\AI\Platform\Result\Stream\Delta\ThinkingSignature;
 use Symfony\AI\Platform\Result\Stream\Delta\ThinkingStart;
 use Symfony\AI\Platform\Result\Stream\Delta\ToolCallComplete;
 use Symfony\AI\Platform\Result\Stream\Delta\ToolCallStart;
+use Symfony\AI\Platform\Result\Stream\Delta\WebSearchComplete;
 
 /**
  * Rebuilds the assistant message a provider would have returned unstreamed, from its deltas.
@@ -55,6 +61,8 @@ final class AssistantMessageStreamListener extends AbstractStreamListener
 
     private ?int $openThinking = null;
 
+    private ?int $openCommentary = null;
+
     /**
      * Most recent thinking block, for providers that emit its signature after it closed.
      */
@@ -84,6 +92,7 @@ final class AssistantMessageStreamListener extends AbstractStreamListener
         $this->toolCallSlots = [];
         $this->openThinking = null;
         $this->lastThinking = null;
+        $this->openCommentary = null;
     }
 
     /**
@@ -92,7 +101,7 @@ final class AssistantMessageStreamListener extends AbstractStreamListener
     public function accumulate(DeltaInterface $delta): void
     {
         if ($delta instanceof TextDelta) {
-            $this->appendText($delta->getText());
+            $this->appendText($delta->getText(), $delta->getPhase());
 
             return;
         }
@@ -121,8 +130,43 @@ final class AssistantMessageStreamListener extends AbstractStreamListener
             return;
         }
 
+        if ($delta instanceof CommentaryStart) {
+            $this->openCommentary();
+
+            return;
+        }
+
+        if ($delta instanceof CommentaryDelta) {
+            $index = $this->openCommentary ?? $this->openCommentary();
+            $this->content[$index] = new Commentary($this->commentaryAt($index)->getContent().$delta->getCommentary());
+
+            return;
+        }
+
+        if ($delta instanceof CommentaryComplete) {
+            $index = $this->openCommentary ?? $this->openCommentary();
+            $this->content[$index] = new Commentary($delta->getCommentary());
+            $this->openCommentary = null;
+
+            return;
+        }
+
         if ($delta instanceof ThinkingSignature) {
             $this->applySignature($delta->getSignature());
+
+            return;
+        }
+
+        if ($delta instanceof WebSearchComplete) {
+            $webSearch = $delta->getWebSearch();
+            $this->content[] = new WebSearch(
+                $webSearch->getQuery(),
+                $webSearch->getId(),
+                $webSearch->getStatus(),
+                $webSearch->getQueries(),
+                $webSearch->getSignature(),
+            );
+            $this->openThinking = null;
 
             return;
         }
@@ -178,24 +222,25 @@ final class AssistantMessageStreamListener extends AbstractStreamListener
         return new AssistantMessage(...$content);
     }
 
-    private function appendText(string $text): void
+    private function appendText(string $text, ?string $phase): void
     {
         if ('' === $text) {
             return;
         }
 
         $this->openThinking = null;
+        $this->openCommentary = null;
 
         $index = array_key_last($this->content);
         $last = null === $index ? null : $this->content[$index];
 
-        if ($last instanceof Text) {
-            $this->content[$index] = new Text($last->getText().$text, $last->getSignature());
+        if ($last instanceof Text && $last->getPhase() === $phase) {
+            $this->content[$index] = new Text($last->getText().$text, $last->getSignature(), $phase);
 
             return;
         }
 
-        $this->content[] = new Text($text);
+        $this->content[] = new Text($text, null, $phase);
     }
 
     /**
@@ -222,8 +267,25 @@ final class AssistantMessageStreamListener extends AbstractStreamListener
         $this->lastThinking = $index;
     }
 
+    private function openCommentary(): int
+    {
+        $this->openThinking = null;
+        $this->content[] = new Commentary('');
+
+        return $this->openCommentary = array_key_last($this->content);
+    }
+
+    private function commentaryAt(int $index): Commentary
+    {
+        $commentary = $this->content[$index];
+        \assert($commentary instanceof Commentary);
+
+        return $commentary;
+    }
+
     private function openThinking(): int
     {
+        $this->openCommentary = null;
         $this->content[] = new Thinking('');
 
         return $this->openThinking = $this->lastThinking = array_key_last($this->content);
@@ -245,6 +307,10 @@ final class AssistantMessageStreamListener extends AbstractStreamListener
 
         if ($part instanceof Text) {
             return '' === $part->getText();
+        }
+
+        if ($part instanceof Commentary) {
+            return '' === $part->getContent();
         }
 
         return false;

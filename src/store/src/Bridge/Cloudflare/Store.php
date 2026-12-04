@@ -15,6 +15,7 @@ use Symfony\AI\Platform\Vector\NullVector;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\RuntimeException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
@@ -59,9 +60,26 @@ final class Store implements ManagedStoreInterface, StoreInterface
         $this->request('DELETE', \sprintf('vectorize/v2/indexes/%s', $this->index));
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function count(): int
     {
-        if ($documents instanceof VectorDocument) {
+        $result = $this->request('GET', \sprintf('vectorize/v2/indexes/%s', $this->index));
+
+        $index = $result['result'] ?? null;
+        if (!\is_array($index)) {
+            return 0;
+        }
+
+        $count = $index['vectorsCount'] ?? null;
+        if (!\is_int($count)) {
+            return 0;
+        }
+
+        return max(0, $count);
+    }
+
+    public function add(VectorDocumentInterface|array $documents): void
+    {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
@@ -145,6 +163,9 @@ final class Store implements ManagedStoreInterface, StoreInterface
         return VectorQuery::class === $queryClass;
     }
 
+    /**
+     * @param array{limit?: positive-int} $options
+     */
     public function query(QueryInterface $query, array $options = []): iterable
     {
         if (!$query instanceof VectorQuery) {
@@ -152,11 +173,22 @@ final class Store implements ManagedStoreInterface, StoreInterface
         }
 
         $vector = $query->getVector();
-        $results = $this->request('POST', \sprintf('vectorize/v2/indexes/%s/query', $this->index), [
+        $payload = [
             'vector' => $vector->getData(),
             'returnValues' => true,
             'returnMetadata' => 'all',
-        ]);
+        ];
+
+        if (isset($options['limit'])) {
+            // Vectorize caps "topK" at 50 when returning values or all metadata
+            if ($options['limit'] > 50) {
+                throw new InvalidArgumentException(\sprintf('The "limit" option must not exceed 50, %d given.', $options['limit']));
+            }
+
+            $payload['topK'] = $options['limit'];
+        }
+
+        $results = $this->request('POST', \sprintf('vectorize/v2/indexes/%s/query', $this->index), $payload);
 
         $result = $results['result'] ?? null;
         if (!\is_array($result)) {
@@ -229,7 +261,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
     /**
      * @return array<string, mixed>
      */
-    private function convertToIndexableArray(VectorDocument $document): array
+    private function convertToIndexableArray(VectorDocumentInterface $document): array
     {
         return [
             'id' => $document->getId(),
@@ -241,7 +273,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
     /**
      * @param array<mixed> $data
      */
-    private function convertToVectorDocument(array $data): VectorDocument
+    private function convertToVectorDocument(array $data): VectorDocumentInterface
     {
         $id = $data['id'] ?? throw new InvalidArgumentException('Missing "id" field in the document data.');
         if (!\is_string($id) && !\is_int($id)) {

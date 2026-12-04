@@ -15,6 +15,7 @@ use Symfony\AI\Platform\Vector\NullVector;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\RuntimeException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
@@ -29,22 +30,17 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  */
 final class Store implements ManagedStoreInterface, StoreInterface
 {
-    private readonly string $endpoint;
-
     /**
-     * @param string $endpoint URL of the Milvus instance, with or without a trailing slash
+     * @param HttpClientInterface $httpClient HTTP client scoped to the Milvus instance, see {@see StoreFactory}
      */
     public function __construct(
         private readonly HttpClientInterface $httpClient,
-        string $endpoint,
-        #[\SensitiveParameter] private readonly string $apiKey,
         private readonly string $database,
         private readonly string $collection,
         private readonly string $vectorFieldName = '_vectors',
         private readonly int $dimensions = 1536,
-        private readonly string $metricType = 'COSINE',
+        private readonly string $metric = 'COSINE',
     ) {
-        $this->endpoint = rtrim($endpoint, '/');
     }
 
     /**
@@ -93,7 +89,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
             'indexParams' => [
                 [
                     'fieldName' => $this->vectorFieldName,
-                    'metricType' => $this->metricType,
+                    'metricType' => $this->metric,
                     'indexName' => \sprintf('%s_%s', $this->collection, $this->vectorFieldName),
                     'indexType' => 'AUTOINDEX',
                 ],
@@ -101,9 +97,9 @@ final class Store implements ManagedStoreInterface, StoreInterface
         ]);
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function add(VectorDocumentInterface|array $documents): void
     {
-        if ($documents instanceof VectorDocument) {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
@@ -171,9 +167,20 @@ final class Store implements ManagedStoreInterface, StoreInterface
 
     public function drop(array $options = []): void
     {
-        $this->request('POST', 'v2/vectordb/databases/drop', [
-            'dbName' => $this->database,
+        $this->request('POST', 'v2/vectordb/collections/drop', [
+            'collectionName' => $this->collection,
         ]);
+    }
+
+    public function count(): int
+    {
+        $result = $this->request('POST', 'v2/vectordb/entities/query', [
+            'collectionName' => $this->collection,
+            'filter' => '',
+            'outputFields' => ['count(*)'],
+        ]);
+
+        return (int) ($result['data'][0]['count(*)'] ?? 0);
     }
 
     /**
@@ -181,11 +188,9 @@ final class Store implements ManagedStoreInterface, StoreInterface
      *
      * @return array<string, mixed>
      */
-    private function request(string $method, string $endpoint, array $payload): array
+    private function request(string $method, string $path, array $payload): array
     {
-        $url = \sprintf('%s/%s', $this->endpoint, $endpoint);
-        $result = $this->httpClient->request($method, $url, [
-            'auth_bearer' => $this->apiKey,
+        $result = $this->httpClient->request($method, $path, [
             'json' => $payload,
         ]);
 
@@ -205,7 +210,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
     /**
      * @return array<string, mixed>
      */
-    private function convertToIndexableArray(VectorDocument $document): array
+    private function convertToIndexableArray(VectorDocumentInterface $document): array
     {
         return [
             'id' => $document->getId(),
@@ -217,7 +222,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
     /**
      * @param array<string, mixed> $data
      */
-    private function convertToVectorDocument(array $data): VectorDocument
+    private function convertToVectorDocument(array $data): VectorDocumentInterface
     {
         $id = $data['id'] ?? throw new InvalidArgumentException('Missing "id" field in the document data.');
 

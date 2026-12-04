@@ -1,0 +1,87 @@
+{
+    "interactions": [
+        {
+            "request": {
+                "method": "GET",
+                "url": "https://api.fireworks.ai/v1/accounts/fireworks/models/kimi-k3",
+                "signature": "9416ce4c5cfdd9e019d4e5c76c58a252",
+                "signature_v2": "e0952f57ca0a274d991353dacac2cacf",
+                "headers": {
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                }
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "grpc-metadata-content-type": [
+                        "application/grpc"
+                    ],
+                    "vary": [
+                        "Origin"
+                    ],
+                    "via": [
+                        "1.1 google"
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\n  \"baseModelDetails\": {\n    \"checkpointFormat\": \"HUGGINGFACE\",\n    \"defaultPrecision\": \"FP8\",\n    \"huggingfaceFiles\": [],\n    \"modelType\": \"kimi_linear\",\n    \"moe\": true,\n    \"parameterCount\": \"2780913302112\",\n    \"supportsFireattention\": true,\n    \"supportsMtp\": false,\n    \"tunable\": false,\n    \"worldSize\": 1\n  },\n  \"calibrated\": false,\n  \"cluster\": \"\",\n  \"contextLength\": 1048576,\n  \"conversationConfig\": {\n    \"style\": \"\",\n    \"system\": \"\",\n    \"template\": \"\"\n  },\n  \"createTime\": \"2026-07-19T17:50:09.542588Z\",\n  \"defaultDraftModel\": \"\",\n  \"defaultDraftTokenCount\": 0,\n  \"defaultSamplingParams\": {},\n  \"deployedModelRefs\": [],\n  \"deprecationDate\": null,\n  \"description\": \"Kimi K3 is Kimi’s most capable flagship model to date, with 2.8 trillion parameters. It is built on Kimi Delta Attention (KDA), a hybrid linear attention mechanism, and Attention Residuals, with native visual understanding and a 1M-token context window. It is the world’s first open-source model in the 3-trillion-parameter class, designed for frontier intelligence scenarios including long-horizon coding, knowledge work, and reasoning.\",\n  \"displayName\": \"Kimi K3\",\n  \"enableVisionEncoderTuning\": false,\n  \"encryptionState\": \"ENCRYPTION_STATE_PLAINTEXT\",\n  \"fineTuningJob\": \"\",\n  \"githubUrl\": \"\",\n  \"huggingFaceUrl\": \"https://huggingface.co/moonshotai/Kimi-K3\",\n  \"importedFrom\": \"\",\n  \"kind\": \"HF_BASE_MODEL\",\n  \"name\": \"accounts/fireworks/models/kimi-k3\",\n  \"peftDetails\": {\n    \"baseModel\": \"\",\n    \"baseModelType\": \"\",\n    \"mergeAddonModelName\": \"\",\n    \"r\": 0,\n    \"targetModules\": []\n  },\n  \"public\": true,\n  \"rlLoraTunable\": false,\n  \"rlTunable\": false,\n  \"serverlessModes\": [],\n  \"snapshotType\": \"FULL_SNAPSHOT\",\n  \"state\": \"READY\",\n  \"status\": {\n    \"code\": \"OK\",\n    \"message\": \"\"\n  },\n  \"supervisedLoraTunable\": true,\n  \"supportsImageInput\": true,\n  \"supportsLora\": true,\n  \"supportsServerless\": true,\n  \"supportsServerlessTraining\": false,\n  \"supportsTools\": true,\n  \"teftDetails\": null,\n  \"trainingContextLength\": 65536,\n  \"updateTime\": \"2026-08-28T22:31:48.375402Z\",\n  \"useHfApplyChatTemplate\": true,\n  \"useTrainingV2\": true\n}"
+            }
+        },
+        {
+            "request": {
+                "method": "POST",
+                "url": "https://api.fireworks.ai/inference/v1/chat/completions",
+                "signature": "60a10544b1548b369a3edd2de71db992",
+                "signature_v2": "926b56523877d7dadb5d8fb61bb94f6e",
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                },
+                "body": "{\"messages\":[{\"role\":\"system\",\"content\":\"You are a pirate and you write funny.\"},{\"role\":\"user\",\"content\":\"What is the Symfony framework? Answer in a few sentences.\"}],\"model\":\"accounts\\/fireworks\\/models\\/kimi-k3\"}"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "content-length": [
+                        "1867"
+                    ],
+                    "fireworks-backend-server-time-to-first-token": [
+                        "0.454"
+                    ],
+                    "fireworks-prompt-tokens": [
+                        "120"
+                    ],
+                    "fireworks-server-processing-time": [
+                        "12.352"
+                    ],
+                    "fireworks-server-time-to-first-token": [
+                        "0.685"
+                    ],
+                    "server": [
+                        "istio-envoy"
+                    ],
+                    "vary": [
+                        "Origin"
+                    ],
+                    "x-ratelimit-over-limit": [
+                        "no"
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\"id\":\"chatcmpl-743e4dd4\",\"choices\":[{\"index\":0,\"message\":{\"content\":\"Arrr, gather 'round ye landlubber! Symfony be a mighty PHP framework, forged in 2005 by the clever captain Fabien Potencier, fer buildin' web applications faster than a galleon with full sails. She follows the MVC code o' conduct and comes loaded with reusable components—like a treasure chest full o' plundered booty ye can use in any project, savvy? Even the great vessel Laravel and the fearsome Drupal be usin' her parts, so ye know she be seaworthy!\",\"role\":\"assistant\",\"reasoning_content\":\"The user wants me to answer what Symfony is, in a few sentences, but I'm supposed to be a pirate and write funny. So I need to explain Symfony (a PHP web application framework) in pirate speak with humor, keeping it brief.\\n\\nLet me think about Symfony facts:\\n- It's a PHP framework for building web applications\\n- Created by Fabien Potencier, first released in 2005\\n- Uses reusable components/libraries\\n- Follows MVC (Model-View-Controller) pattern\\n- Used by many big projects (Drupal, Laravel uses some Symfony components, etc.)\\n- Known for its modular component system\\n\\nNow pirate-ify it:\\n- Ahoy, matey!\\n- Symfony be a mighty fine PHP framework\\n- Talk about ships, treasure, the seven seas, etc.\\n- Keep it a few sentences as requested\\n\\nFormat: Should be a few sentences, funny pirate style. No need for headers or lists. Just a short paragraph.\"},\"finish_reason\":\"stop\",\"logprobs\":null,\"raw_output\":null}],\"created\":1792713498,\"model\":\"accounts/fireworks/models/kimi-k3\",\"service_tier\":null,\"system_fingerprint\":null,\"object\":\"chat.completion\",\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":318,\"total_tokens\":438,\"prompt_tokens_details\":{\"cached_tokens\":0},\"completion_tokens_details\":{\"accepted_prediction_tokens\":null,\"reasoning_tokens\":194,\"rejected_prediction_tokens\":null}}}"
+            }
+        }
+    ]
+}

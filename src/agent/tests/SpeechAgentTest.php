@@ -12,12 +12,18 @@
 namespace Symfony\AI\Agent\Tests;
 
 use PHPUnit\Framework\TestCase;
+use Symfony\AI\Agent\Agent;
 use Symfony\AI\Agent\AgentInterface;
+use Symfony\AI\Agent\Exception\RuntimeException as AgentRuntimeException;
 use Symfony\AI\Agent\Execution\Execution;
+use Symfony\AI\Agent\Execution\Update\Progress;
 use Symfony\AI\Agent\Execution\Update\Result as ResultUpdate;
+use Symfony\AI\Agent\MockAgent;
 use Symfony\AI\Agent\Speech\SpeechConfiguration;
 use Symfony\AI\Agent\SpeechAgent;
+use Symfony\AI\Agent\Tests\Fixtures\SuspendingConverter;
 use Symfony\AI\Platform\Exception\RuntimeException;
+use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\Audio;
 use Symfony\AI\Platform\Message\Content\Text;
 use Symfony\AI\Platform\Message\Message;
@@ -28,8 +34,12 @@ use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Platform\Result\BinaryResult;
 use Symfony\AI\Platform\Result\DeferredResult;
 use Symfony\AI\Platform\Result\InMemoryRawResult;
+use Symfony\AI\Platform\Result\MultiPartResult;
+use Symfony\AI\Platform\Result\RawHttpResult;
 use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\TextResult;
+use Symfony\AI\Platform\Result\ThinkingResult;
+use Symfony\Contracts\HttpClient\ResponseInterface;
 
 final class SpeechAgentTest extends TestCase
 {
@@ -136,6 +146,43 @@ final class SpeechAgentTest extends TestCase
 
         $this->assertInstanceOf(BinaryResult::class, $result);
         $this->assertSame('audio-binary', $result->getContent());
+        $this->assertSame('hello', $result->getMetadata()->get('text'));
+    }
+
+    public function testGetMessagesKeepTheSpokenAnswerAsText()
+    {
+        $ttsResult = new DeferredResult(new PlainConverter(new BinaryResult('audio-binary')), new InMemoryRawResult());
+        $platform = $this->createMock(PlatformInterface::class);
+        $platform->method('invoke')->willReturn($ttsResult);
+
+        $agent = new SpeechAgent(new MockAgent(['Say hello' => 'hello']), new SpeechConfiguration(ttsModel: 'tts-1'), $platform, $platform);
+        $execution = $agent->call(new MessageBag(Message::ofUser('Say hello')));
+
+        $this->assertInstanceOf(BinaryResult::class, $execution->getResult());
+        $answer = $execution->getMessages()->getMessages()[1];
+        $this->assertInstanceOf(AssistantMessage::class, $answer);
+        $this->assertSame('hello', $answer->asText());
+    }
+
+    public function testCallSpeaksOnlyTextPartsOfMultiPartResult()
+    {
+        $ttsResult = new DeferredResult(new PlainConverter(new BinaryResult('audio-binary')), new InMemoryRawResult());
+
+        $platform = $this->createMock(PlatformInterface::class);
+        $platform->expects($this->once())
+            ->method('invoke')
+            ->with('tts-1', 'hello', [])
+            ->willReturn($ttsResult);
+
+        $innerAgent = $this->createMock(AgentInterface::class);
+        $innerAgent->expects($this->once())
+            ->method('call')
+            ->willReturn($this->execution(new MultiPartResult([new ThinkingResult('reasoning'), new TextResult('hello')])));
+
+        $agent = new SpeechAgent($innerAgent, new SpeechConfiguration(ttsModel: 'tts-1'), $platform, $platform);
+        $result = $agent->call(new MessageBag(Message::ofUser('Say hello')))->getResult();
+
+        $this->assertInstanceOf(BinaryResult::class, $result);
         $this->assertSame('hello', $result->getMetadata()->get('text'));
     }
 
@@ -265,6 +312,52 @@ final class SpeechAgentTest extends TestCase
         $agent = new SpeechAgent($innerAgent, new SpeechConfiguration(), $platform, $platform);
 
         $this->assertSame('my-agent', $agent->getName());
+    }
+
+    public function testCancelPropagatesToTheDelegatedAgentExecution()
+    {
+        $response = $this->createMock(ResponseInterface::class);
+        $response->expects($this->once())->method('cancel');
+
+        $platform = $this->createStub(PlatformInterface::class);
+        $platform->method('invoke')->willReturn(new DeferredResult(new SuspendingConverter(), new RawHttpResult($response)));
+
+        $agent = new SpeechAgent(new Agent($platform, 'gpt-4'), new SpeechConfiguration());
+        $execution = $agent->call(new MessageBag(Message::ofUser('Hello')));
+
+        $fiber = new \Fiber(static fn (): ResultInterface => $execution->getResult());
+        $fiber->start();
+
+        $execution->cancel();
+
+        $this->expectException(AgentRuntimeException::class);
+        $this->expectExceptionMessage('The agent execution was canceled.');
+
+        $fiber->resume();
+    }
+
+    public function testCallForwardsProgressUpdatesFromInnerAgent()
+    {
+        $innerAgent = $this->createMock(AgentInterface::class);
+        $innerAgent->expects($this->once())
+            ->method('call')
+            ->willReturn(new Execution(static function (): \Generator {
+                yield new Progress('model_request', 'Invoking model.');
+                yield new Progress('delta', 'Received a streamed delta.');
+                yield new ResultUpdate(new TextResult('hello'));
+            }));
+
+        $agent = new SpeechAgent($innerAgent, new SpeechConfiguration());
+
+        $updates = iterator_to_array($agent->call(new MessageBag(Message::ofUser('Hello'))));
+
+        $this->assertCount(3, $updates);
+        $this->assertInstanceOf(Progress::class, $updates[0]);
+        $this->assertSame('model_request', $updates[0]->getStage());
+        $this->assertInstanceOf(Progress::class, $updates[1]);
+        $this->assertSame('delta', $updates[1]->getStage());
+        $this->assertInstanceOf(ResultUpdate::class, $updates[2]);
+        $this->assertSame('hello', $updates[2]->getResult()->getContent());
     }
 
     private function execution(ResultInterface $result): Execution

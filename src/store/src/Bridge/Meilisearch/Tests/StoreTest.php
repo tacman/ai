@@ -193,7 +193,7 @@ final class StoreTest extends TestCase
             ]),
         ], 'http://127.0.0.1:7700');
 
-        $store = new Store($httpClient, 'test', embeddingsDimension: 3);
+        $store = new Store($httpClient, 'test', dimensions: 3);
 
         $vectors = iterator_to_array($store->query(new VectorQuery(new Vector([0.1, 0.2, 0.3]))));
 
@@ -228,7 +228,7 @@ final class StoreTest extends TestCase
             ]),
         ], 'http://127.0.0.1:7700');
 
-        $store = new Store($httpClient, 'test', embeddingsDimension: 3);
+        $store = new Store($httpClient, 'test', dimensions: 3);
 
         $vectors = iterator_to_array($store->query(new VectorQuery(new Vector([0.1, 0.2, 0.3]))));
         $expected = [
@@ -556,5 +556,37 @@ final class StoreTest extends TestCase
         $body = json_decode($request['body'], true);
 
         $this->assertSame(0.8, $body['hybrid']['semanticRatio']);
+    }
+
+    public function testCountReturnsDocumentCount()
+    {
+        $httpClient = new MockHttpClient([
+            new JsonMockResponse([
+                'numberOfDocuments' => 42,
+                'isIndexing' => false,
+                'fieldDistribution' => [],
+            ], [
+                'http_code' => 200,
+            ]),
+        ]);
+
+        $store = new Store(
+            $httpClient,
+            'http://127.0.0.1:7700',
+            'test-key',
+            'test-index',
+        );
+
+        $this->assertSame(42, $store->count());
+    }
+
+    public function testQueryPassesTheLimit()
+    {
+        $response = new JsonMockResponse(['hits' => []]);
+        $store = new Store(new MockHttpClient($response), 'test');
+
+        iterator_to_array($store->query(new VectorQuery(new Vector([0.1, 0.2, 0.3])), ['limit' => 30]));
+
+        $this->assertSame(30, json_decode($response->getRequestOptions()['body'], true)['limit']);
     }
 }

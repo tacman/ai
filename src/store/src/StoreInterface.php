@@ -11,21 +11,21 @@
 
 namespace Symfony\AI\Store;
 
-use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
 use Symfony\AI\Store\Query\QueryInterface;
 
 /**
  * @author Christopher Hertel <mail@christopher-hertel.de>
  */
-interface StoreInterface
+interface StoreInterface extends \Countable
 {
     /**
      * Adds documents to the store, so they can be queried afterwards.
      *
-     * @param VectorDocument|VectorDocument[] $documents
+     * @param VectorDocumentInterface|VectorDocumentInterface[] $documents
      */
-    public function add(VectorDocument|array $documents): void;
+    public function add(VectorDocumentInterface|array $documents): void;
 
     /**
      * Removes the documents with the given ids from the store.
@@ -45,9 +45,11 @@ interface StoreInterface
     /**
      * Returns the documents of the store matching the given query.
      *
+     * The "limit" option caps the number of returned documents.
+     *
      * @param array<string, mixed> $options
      *
-     * @return iterable<VectorDocument>
+     * @return iterable<VectorDocumentInterface>
      *
      * @throws UnsupportedQueryTypeException if query type not supported
      */

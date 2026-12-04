@@ -29,16 +29,43 @@ use Symfony\AI\Platform\Test\Replay\HttpCassette;
 use Symfony\AI\Platform\TokenUsage\TokenUsageAggregation;
 use Symfony\AI\Platform\TokenUsage\TokenUsageInterface;
 use Symfony\AI\Store\Exception\ExceptionInterface as StoreException;
+use Symfony\Component\Clock\Clock as SymfonyClock;
+use Symfony\Component\Clock\ClockInterface;
+use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Console\Helper\Table;
 use Symfony\Component\Console\Helper\TableSeparator;
 use Symfony\Component\Console\Logger\ConsoleLogger;
 use Symfony\Component\Console\Output\ConsoleOutput;
 use Symfony\Component\Dotenv\Dotenv;
 use Symfony\Component\HttpClient\HttpClient;
+use Symfony\Component\VarDumper\Cloner\VarCloner;
+use Symfony\Component\VarDumper\Dumper\CliDumper;
+use Symfony\Component\VarDumper\VarDumper;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 require_once __DIR__.'/vendor/autoload.php';
-(new Dotenv())->loadEnv(__DIR__.'/.env');
+// Replay runs use the placeholder values of .env.test, which are also what recordings store.
+(new Dotenv())->loadEnv(__DIR__.'/.env', defaultEnv: 'replay' === ($_SERVER['CASSETTE'] ?? null) ? 'test' : 'dev');
+
+// Configure VarDumper to drop ID handles like `{#123}` while dumping object instances
+VarDumper::setHandler(static function (mixed $var, ?string $label = null) {
+    static $cloner = null;
+    static $dumper = null;
+
+    $cloner ??= new VarCloner();
+    $dumper ??= new CliDumper();
+
+    $data = $cloner->cloneVar($var)->withRefHandles(false);
+
+    if (null !== $label) {
+        $data = $data->withContext(['label' => $label]);
+    }
+
+    $dumper->dump($data);
+});
+
+const RECORDED_CLOCK_OUTPUT_PATTERN = '/Current date is (?<date>\d{4}-\d{2}-\d{2}) \(YYYY-MM-DD\) and the time is (?<time>\d{2}:\d{2}:\d{2}) \(HH:MM:SS\)\./';
+const RECORDED_DATETIME_OUTPUT_PATTERN = '/(?<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2})/';
 
 function env(string $var): string
 {
@@ -46,12 +73,21 @@ function env(string $var): string
         return $_SERVER[$var];
     }
 
-    if (is_replay()) {
-        return 'sk-replay-'.strtolower($var);
-    }
-
     output()->writeln(sprintf('<error>Please set the "%s" environment variable to run this example.</error>', $var));
     exit(1);
+}
+
+function optional_env(string $var): ?string
+{
+    if (isset($_SERVER[$var]) && '' !== $_SERVER[$var]) {
+        return $_SERVER[$var];
+    }
+
+    if (is_replay()) {
+        return env($var);
+    }
+
+    return null;
 }
 
 function is_replay(): bool
@@ -72,6 +108,50 @@ function cassette_path(): string
     $relative = str_starts_with($absolute, $base) ? substr($absolute, strlen($base)) : basename($absolute);
 
     return __DIR__.'/tests/fixtures/'.preg_replace('/\.php$/', '', $relative).'.json';
+}
+
+function clock(): ClockInterface
+{
+    if (is_replay()) {
+        return new MockClock(recorded_clock_time(cassette_path()) ?? 'now');
+    }
+
+    if (is_record()) {
+        return new MockClock();
+    }
+
+    return new SymfonyClock();
+}
+
+function recorded_clock_time(string $cassettePath): ?DateTimeImmutable
+{
+    if (!is_file($cassettePath)) {
+        return null;
+    }
+
+    $cassette = json_decode((string) file_get_contents($cassettePath), true);
+    if (!is_array($cassette)) {
+        return null;
+    }
+
+    // Only request bodies carry tool results; responses hold unrelated provider timestamps.
+    foreach ($cassette['interactions'] ?? [] as $interaction) {
+        $body = $interaction['request']['body'] ?? null;
+        if (!is_string($body)) {
+            $body = (string) json_encode($body);
+        }
+
+        $matches = [];
+        if (1 === preg_match(RECORDED_CLOCK_OUTPUT_PATTERN, $body, $matches)) {
+            return new DateTimeImmutable($matches['date'].' '.$matches['time'], new DateTimeZone('UTC'));
+        }
+
+        if (1 === preg_match(RECORDED_DATETIME_OUTPUT_PATTERN, $body, $matches)) {
+            return new DateTimeImmutable($matches['datetime']);
+        }
+    }
+
+    return null;
 }
 
 function http_client(): HttpClientInterface
@@ -99,10 +179,35 @@ function http_client(): HttpClientInterface
             unlink($path);
         }
 
-        return $cassetteClient = new CassetteHttpClient(new HttpCassette($path), $httpClient, record: true);
+        return $cassetteClient = new CassetteHttpClient(new HttpCassette($path, cassette_replacements()), $httpClient, record: true);
     }
 
     return $httpClient;
+}
+
+/**
+ * Maps the real value of every variable that has a placeholder in .env.test to that placeholder,
+ * so a recording stores exactly what a replay run sends.
+ *
+ * @return array<string, string>
+ */
+function cassette_replacements(): array
+{
+    $placeholders = (new Dotenv())->parse((string) file_get_contents(__DIR__.'/.env.test'), __DIR__.'/.env.test');
+
+    $replacements = [];
+    foreach ($placeholders as $name => $placeholder) {
+        $value = $_SERVER[$name] ?? '';
+
+        // Short values like a deployment name would also match unrelated text.
+        if (!is_string($value) || strlen($value) < 8 || $value === $placeholder) {
+            continue;
+        }
+
+        $replacements[$value] = $placeholder;
+    }
+
+    return $replacements;
 }
 
 function logger(): LoggerInterface
@@ -202,11 +307,14 @@ function print_token_usage(?TokenUsageInterface $tokenUsage): void
     $table = new Table(output());
     $table->setHeaderTitle('Token Usage');
     $table->setRows([
+        ['Model', $tokenUsage->getModel() ?? $na],
         ['Prompt tokens', $tokenUsage->getPromptTokens() ?? $na],
         ['Completion tokens', $tokenUsage->getCompletionTokens() ?? $na],
         ['Thinking tokens', $tokenUsage->getThinkingTokens() ?? $na],
         ['Tool tokens', $tokenUsage->getToolTokens() ?? $na],
         ['Cached tokens', $tokenUsage->getCachedTokens() ?? $na],
+        ['Cache creation tokens', $tokenUsage->getCacheCreationTokens() ?? $na],
+        ['Cache read tokens', $tokenUsage->getCacheReadTokens() ?? $na],
         ['Remaining tokens minute', $tokenUsage->getRemainingTokensMinute() ?? $na],
         ['Remaining tokens month', $tokenUsage->getRemainingTokensMonth() ?? $na],
         ['Remaining tokens', $tokenUsage->getRemainingTokens() ?? $na],

@@ -68,17 +68,18 @@ Step 3: Create Embeddings and Index Documents
 
 Use a vectorizer to convert documents into embeddings and store them::
 
+    use Symfony\AI\Platform\Bridge\OpenAi\Factory;
     use Symfony\AI\Store\Document\Vectorizer;
     use Symfony\AI\Store\Indexer\DocumentIndexer;
     use Symfony\AI\Store\Indexer\DocumentProcessor;
 
-    $platform = Factory::createPlatform(env('OPENAI_API_KEY'));
+    $platform = Factory::createPlatform($apiKey);
     $vectorizer = new Vectorizer($platform, 'text-embedding-3-small');
     $indexer = new DocumentIndexer(new DocumentProcessor($vectorizer, $store));
     $indexer->index($documents);
 
 The :class:`Symfony\\AI\\Store\\Indexer\\DocumentIndexer` accepts
-:class:`Symfony\\AI\\Store\\Document\\EmbeddableDocumentInterface` instances (or iterables of them) directly.
+:class:`Symfony\\AI\\Store\\Document\\DocumentInterface` instances (or iterables of them) directly.
 It handles:
 
 * Transforming and/or filtering documents (optional)
@@ -111,25 +112,18 @@ Create a tool that performs semantic search on your vector store::
 The :class:`Symfony\\AI\\Agent\\Bridge\\SimilaritySearch\\SimilaritySearch` tool:
 
 * Uses the retriever to find similar documents in the store
-* Returns the most relevant documents
-
-You can customize the result header by passing a prompt template::
-
-    $similaritySearch = new SimilaritySearch($retriever, 'Here are the relevant results:');
+* Returns the most relevant documents to the model as a JSON list, each with its id and metadata
+* Adds these documents as sources of the agent result, when ``includeSources`` is enabled (see
+  :ref:`Tool Sources <agent-tool-sources>`)
 
 Step 5: Create RAG-Enabled Agent
 --------------------------------
 
-Configure the agent with the similarity search processor::
+Configure the agent with the toolbox::
 
     use Symfony\AI\Agent\Agent;
 
-    $agent = new Agent(
-        $platform,
-        'gpt-4o-mini',
-        [$processor],  // Input processors
-        [$processor]   // Output processors
-    );
+    $agent = new Agent($platform, 'gpt-4o-mini', toolbox: $toolbox);
 
 The agent will automatically use the similarity search tool when needed.
 

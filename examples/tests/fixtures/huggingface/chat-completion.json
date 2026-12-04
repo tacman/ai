@@ -1,0 +1,76 @@
+{
+    "interactions": [
+        {
+            "request": {
+                "method": "POST",
+                "url": "https://router.huggingface.co/v1/chat/completions",
+                "signature": "411fe460067a0bca10e25c05f55d21c0",
+                "signature_v2": "d35a97f1d3dd4e507fcd1313ce8aeb17",
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                },
+                "body": "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello, how are you doing today?\"}],\"model\":\"meta-llama\\/Llama-3.1-8B-Instruct:nscale\"}"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "x-inference-provider": [
+                        "nscale"
+                    ],
+                    "x-powered-by": [
+                        "huggingface-moon"
+                    ],
+                    "cross-origin-opener-policy": [
+                        "same-origin"
+                    ],
+                    "referrer-policy": [
+                        "strict-origin-when-cross-origin"
+                    ],
+                    "vary": [
+                        "Origin"
+                    ],
+                    "access-control-allow-origin": [
+                        "*"
+                    ],
+                    "access-control-expose-headers": [
+                        "X-Repo-Commit,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash"
+                    ],
+                    "x-robots-tag": [
+                        "none"
+                    ],
+                    "inference-id": [
+                        "171c7215-ddfc-468d-9f23-30978c291db0"
+                    ],
+                    "server": [
+                        "envoy"
+                    ],
+                    "x-cache": [
+                        "Miss from cloudfront"
+                    ],
+                    "via": [
+                        "1.1 585caab32986cfd6caf0ef1746a721a0.cloudfront.net (CloudFront)"
+                    ],
+                    "x-amz-cf-pop": [
+                        "TXL52-P3"
+                    ],
+                    "x-amz-cf-id": [
+                        "951QSB69CryC_VbeEvC5axOTcb132Q4E20_Krs3HaMMzfiJRJcWalQ=="
+                    ],
+                    "strict-transport-security": [
+                        "max-age=31536000"
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"I'm doing well, thank you for asking. I'm a large language model, so I don't have emotions or feelings like humans do, but I'm functioning properly and ready to help with any questions or tasks you may have. How about you? Is there something I can assist you with today?\",\"role\":\"assistant\"}}],\"created\":1792701658,\"id\":\"chatcmpl-af1a9b7d-8800-4c60-b1f3-fd4a95055ea7\",\"model\":\"meta-llama/Llama-3.1-8B-Instruct\",\"object\":\"chat.completion\",\"system_fingerprint\":\"vllm-0.21.0-dbb32ef8\",\"usage\":{\"prompt_tokens\":43,\"total_tokens\":105,\"completion_tokens\":62}}"
+            }
+        }
+    ]
+}

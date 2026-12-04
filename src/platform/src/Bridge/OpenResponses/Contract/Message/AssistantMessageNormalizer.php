@@ -14,8 +14,10 @@ namespace Symfony\AI\Platform\Bridge\OpenResponses\Contract\Message;
 use Symfony\AI\Platform\Bridge\OpenResponses\ResponsesModel;
 use Symfony\AI\Platform\Contract\Normalizer\ModelContractNormalizer;
 use Symfony\AI\Platform\Message\AssistantMessage;
+use Symfony\AI\Platform\Message\Content\Commentary;
 use Symfony\AI\Platform\Message\Content\Text;
 use Symfony\AI\Platform\Message\Content\Thinking;
+use Symfony\AI\Platform\Message\Content\WebSearch;
 use Symfony\AI\Platform\Model;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\Component\Serializer\Normalizer\NormalizerAwareInterface;
@@ -29,8 +31,8 @@ final class AssistantMessageNormalizer extends ModelContractNormalizer implement
     use NormalizerAwareTrait;
 
     /**
-     * Responses input is a flat list of output items, so text is buffered until a reasoning item or
-     * a tool call fixes the next position in that list.
+     * Responses input is a flat list of output items, so text is buffered until a structured item
+     * fixes the next position in that list.
      *
      * @param AssistantMessage $data
      *
@@ -39,11 +41,29 @@ final class AssistantMessageNormalizer extends ModelContractNormalizer implement
     public function normalize(mixed $data, ?string $format = null, array $context = []): array
     {
         $items = [];
-        $text = '';
+        $text = null;
+        $phase = null;
 
         foreach ($data->getContent() as $part) {
             if ($part instanceof Text) {
+                if ($part->getPhase() !== $phase) {
+                    $this->flushText($items, $text, $data, $phase);
+                    $phase = $part->getPhase();
+                }
+
                 $text .= $part->getText();
+
+                continue;
+            }
+
+            if ($part instanceof Commentary) {
+                if ('' === $part->getContent()) {
+                    continue;
+                }
+
+                // Replayed with its phase, so the model does not read its narration as a past answer
+                $this->flushText($items, $text, $data, $phase);
+                $items[] = [...self::message($data, $part->getContent()), 'phase' => 'commentary'];
 
                 continue;
             }
@@ -55,14 +75,27 @@ final class AssistantMessageNormalizer extends ModelContractNormalizer implement
                     continue;
                 }
 
-                $this->flushText($items, $text, $data);
+                $this->flushText($items, $text, $data, $phase);
+                $items[] = $item;
+
+                continue;
+            }
+
+            if ($part instanceof WebSearch) {
+                $item = self::toWebSearchItem($part);
+
+                if (null === $item) {
+                    continue;
+                }
+
+                $this->flushText($items, $text, $data, $phase);
                 $items[] = $item;
 
                 continue;
             }
 
             if ($part instanceof ToolCall) {
-                $this->flushText($items, $text, $data);
+                $this->flushText($items, $text, $data, $phase);
 
                 /** @var array<string, mixed> $toolCall */
                 $toolCall = $this->normalizer->normalize($part, $format, $context);
@@ -70,11 +103,7 @@ final class AssistantMessageNormalizer extends ModelContractNormalizer implement
             }
         }
 
-        $this->flushText($items, $text, $data);
-
-        if ([] === $items) {
-            $items[] = self::message($data, null);
-        }
+        $this->flushText($items, $text, $data, $phase);
 
         return $items;
     }
@@ -119,27 +148,59 @@ final class AssistantMessageNormalizer extends ModelContractNormalizer implement
     }
 
     /**
-     * @param list<array<string, mixed>> $items
+     * @return array<string, mixed>|null
      */
-    private function flushText(array &$items, string &$text, AssistantMessage $data): void
+    private static function toWebSearchItem(WebSearch $webSearch): ?array
     {
-        if ('' === $text) {
+        $signature = $webSearch->getSignature();
+
+        if (null === $signature) {
+            return null;
+        }
+
+        try {
+            $item = json_decode($signature, true, flags: \JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return null;
+        }
+
+        if (!\is_array($item) || 'web_search_call' !== ($item['type'] ?? null)) {
+            return null;
+        }
+
+        /* @var array<string, mixed> $item */
+        return $item;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $items
+     *
+     * @param-out null $text
+     */
+    private function flushText(array &$items, ?string &$text, AssistantMessage $data, ?string $phase): void
+    {
+        if (null === $text) {
             return;
         }
 
-        $items[] = self::message($data, $text);
-        $text = '';
+        $item = self::message($data, $text);
+        if (null !== $phase) {
+            $item['phase'] = $phase;
+        }
+
+        $items[] = $item;
+        $text = null;
     }
 
     /**
      * @return array<string, mixed>
      */
-    private static function message(AssistantMessage $data, ?string $content): array
+    private static function message(AssistantMessage $data, string $content): array
     {
         return [
             'role' => $data->getRole()->value,
             'type' => 'message',
-            'content' => $content,
+            'content' => '' === $content ? [['type' => 'output_text', 'text' => '', 'annotations' => []]] : $content,
         ];
     }
 }

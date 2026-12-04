@@ -15,6 +15,8 @@ use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Platform\Vector\VectorInterface;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
+use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\RuntimeException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
 use Symfony\AI\Store\ManagedStoreInterface;
@@ -27,28 +29,28 @@ use Symfony\AI\Store\StoreInterface;
  */
 final class Store implements ManagedStoreInterface, StoreInterface
 {
+    /**
+     * @param 'FLAT'|'HNSW' $indexMethod
+     * @param list<string>  $extraSchema
+     */
     public function __construct(
         private readonly \Redis $redis,
         private readonly string $indexName,
         private readonly string $keyPrefix = 'vector:',
-        private readonly Distance $distance = Distance::Cosine,
+        private readonly Metric $metric = Metric::Cosine,
+        private readonly int $dimensions = 1536,
+        private readonly string $indexMethod = 'FLAT',
+        private readonly array $extraSchema = [],
     ) {
     }
 
-    /**
-     * @param array{vector_size?: positive-int, index_method?: "FLAT"|"HNSW", extra_schema?: list<string>} $options
-     *
-     * - For Mistral: ['vector_size' => 1024]
-     * - For OpenAI: ['vector_size' => 1536]
-     * - For Gemini: ['vector_size' => 3072] (default)
-     */
     public function setup(array $options = []): void
     {
-        $this->redis->clearLastError();
+        if ([] !== $options) {
+            throw new InvalidArgumentException('No supported options.');
+        }
 
-        $vectorSize = $options['vector_size'] ?? 3072;
-        $indexMethod = $options['index_method'] ?? 'FLAT'; // Or 'HNSW' for approximate search
-        $extraSchema = $options['extra_schema'] ?? [];
+        $this->redis->clearLastError();
 
         // Create the index with vector field for JSON documents
         try {
@@ -57,8 +59,8 @@ final class Store implements ManagedStoreInterface, StoreInterface
                 'PREFIX', '1', $this->keyPrefix,
                 'SCHEMA',
                 '$.id', 'AS', 'id', 'TEXT',
-                '$.embedding', 'AS', 'embedding', 'VECTOR', $indexMethod, '6', 'TYPE', 'FLOAT32', 'DIM', $vectorSize, 'DISTANCE_METRIC', $this->distance->value,
-                ...$extraSchema,
+                '$.embedding', 'AS', 'embedding', 'VECTOR', $this->indexMethod, '6', 'TYPE', 'FLOAT32', 'DIM', $this->dimensions, 'DISTANCE_METRIC', $this->metric->value,
+                ...$this->extraSchema,
             );
         } catch (\RedisException $e) {
             if (!str_contains($e->getMessage(), 'Index already exists')) {
@@ -80,9 +82,24 @@ final class Store implements ManagedStoreInterface, StoreInterface
         }
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function count(): int
     {
-        if ($documents instanceof VectorDocument) {
+        try {
+            $result = $this->redis->rawCommand('FT.SEARCH', $this->indexName, '*', 'LIMIT', 0, 0);
+        } catch (\RedisException $e) {
+            throw new RuntimeException(\sprintf('Failed to count documents in Redis: "%s".', $e->getMessage()), previous: $e);
+        }
+
+        if (!\is_array($result) || !isset($result[0])) {
+            return 0;
+        }
+
+        return (int) $result[0];
+    }
+
+    public function add(VectorDocumentInterface|array $documents): void
+    {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
@@ -162,7 +179,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
     /**
      * @param array{limit?: positive-int, maxScore?: float, where?: string} $options
      *
-     * @return VectorDocument[]
+     * @return VectorDocumentInterface[]
      */
     public function query(QueryInterface $query, array $options = []): iterable
     {
@@ -195,10 +212,8 @@ final class Store implements ManagedStoreInterface, StoreInterface
             return [];
         }
 
-        $numResults = $results[0];
-
-        // Parse results (skip first element which is the count)
-        for ($i = 1; $i <= $numResults; $i += 2) {
+        // Parse results (first element is the total count, ignored)
+        for ($i = 1, $count = \count($results); $i + 1 < $count; $i += 2) {
             // $docKey = $results[$i];
             $docData = $results[$i + 1];
 

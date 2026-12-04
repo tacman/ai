@@ -50,6 +50,7 @@ enum Capability: string
     case TEXT_TO_SPEECH = 'text-to-speech';
     case TEXT_TO_SPEECH_ASYNC = 'text-to-speech-async';
     case SPEECH_TO_TEXT = 'speech-to-text';
+    case REALTIME_SESSION = 'realtime-session';
 
     // IMAGE
     case TEXT_TO_IMAGE = 'text-to-image';
@@ -100,6 +101,7 @@ enum Capability: string
             self::TEXT_TO_SPEECH => 'Synthesizes speech from text',
             self::TEXT_TO_SPEECH_ASYNC => 'Synthesizes speech from text asynchronously',
             self::SPEECH_TO_TEXT => 'Transcribes speech to text',
+            self::REALTIME_SESSION => 'Supports a realtime session',
             self::TEXT_TO_IMAGE => 'Generates images from text',
             self::IMAGE_TO_IMAGE => 'Transforms an image into another image',
             self::TEXT_TO_VIDEO => 'Generates video from text',

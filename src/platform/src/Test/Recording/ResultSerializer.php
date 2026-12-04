@@ -102,6 +102,7 @@ final class ResultSerializer
                 'type' => 'text',
                 'content' => $result->getContent(),
                 'signature' => $result->getSignature(),
+                'phase' => $result->getPhase(),
             ];
         }
 
@@ -112,6 +113,7 @@ final class ResultSerializer
                 'type' => 'object',
                 'is_object' => \is_object($content),
                 'content' => json_encode($content, \JSON_THROW_ON_ERROR),
+                'text' => $result->getText(),
             ];
         }
 
@@ -141,6 +143,12 @@ final class ResultSerializer
                     throw new InvalidArgumentException(\sprintf('Cannot record stream delta of type "%s"; only text deltas are supported.', get_debug_type($delta)));
                 }
 
+                if ($delta instanceof TextDelta && null !== $delta->getPhase()) {
+                    $deltas[] = ['text' => $delta->getText(), 'phase' => $delta->getPhase()];
+
+                    continue;
+                }
+
                 $deltas[] = (string) $delta;
             }
 
@@ -161,13 +169,13 @@ final class ResultSerializer
         $type = $data['type'] ?? null;
 
         if ('text' === $type) {
-            return new TextResult((string) $data['content'], $data['signature'] ?? null);
+            return new TextResult((string) $data['content'], $data['signature'] ?? null, $data['phase'] ?? null);
         }
 
         if ('object' === $type) {
             $content = json_decode((string) $data['content'], !($data['is_object'] ?? false), flags: \JSON_THROW_ON_ERROR);
 
-            return new ObjectResult($content);
+            return new ObjectResult($content, $data['text'] ?? null);
         }
 
         if ('vector' === $type) {
@@ -193,8 +201,14 @@ final class ResultSerializer
             $deltas = $data['deltas'] ?? [];
 
             return new StreamResult((static function () use ($deltas): \Generator {
-                foreach ($deltas as $text) {
-                    yield new TextDelta((string) $text);
+                foreach ($deltas as $delta) {
+                    if (\is_array($delta)) {
+                        yield new TextDelta((string) $delta['text'], $delta['phase'] ?? null);
+
+                        continue;
+                    }
+
+                    yield new TextDelta((string) $delta);
                 }
             })());
         }
@@ -261,6 +275,7 @@ final class ResultSerializer
                 'remaining_tokens_minute' => $value->getRemainingTokensMinute(),
                 'remaining_tokens_month' => $value->getRemainingTokensMonth(),
                 'total_tokens' => $value->getTotalTokens(),
+                'model' => $value->getModel(),
             ];
         }
 
@@ -310,6 +325,7 @@ final class ResultSerializer
                 remainingTokensMinute: self::envelopeInt($key, $value, 'remaining_tokens_minute'),
                 remainingTokensMonth: self::envelopeInt($key, $value, 'remaining_tokens_month'),
                 totalTokens: self::envelopeInt($key, $value, 'total_tokens'),
+                model: self::envelopeNullableString($key, $value, 'model'),
             ),
             self::TYPE_TOKEN_USAGE_AGGREGATION => new TokenUsageAggregation(array_map(
                 static fn (mixed $usage): TokenUsageInterface => self::aggregatedUsageFromArray($key, $usage),
@@ -361,6 +377,24 @@ final class ResultSerializer
 
         if (!\is_string($value)) {
             throw new InvalidArgumentException(\sprintf('Cannot rebuild result metadata "%s": field "%s" must be a string, got "%s".', $key, $field, get_debug_type($value)));
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param array<string, mixed> $envelope
+     */
+    private static function envelopeNullableString(string $key, array $envelope, string $field): ?string
+    {
+        $value = $envelope[$field] ?? null;
+
+        if (null === $value) {
+            return null;
+        }
+
+        if (!\is_string($value)) {
+            throw new InvalidArgumentException(\sprintf('Cannot rebuild result metadata "%s": field "%s" must be a string or null, got "%s".', $key, $field, get_debug_type($value)));
         }
 
         return $value;

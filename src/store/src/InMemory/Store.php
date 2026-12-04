@@ -12,7 +12,7 @@
 namespace Symfony\AI\Store\InMemory;
 
 use Symfony\AI\Store\Distance\DistanceCalculator;
-use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
 use Symfony\AI\Store\ManagedStoreInterface;
@@ -29,7 +29,7 @@ use Symfony\Contracts\Service\ResetInterface;
 final class Store implements ManagedStoreInterface, StoreInterface, ResetInterface
 {
     /**
-     * @var VectorDocument[]
+     * @var VectorDocumentInterface[]
      */
     private array $documents = [];
 
@@ -47,9 +47,9 @@ final class Store implements ManagedStoreInterface, StoreInterface, ResetInterfa
         $this->drop();
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function add(VectorDocumentInterface|array $documents): void
     {
-        if ($documents instanceof VectorDocument) {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
@@ -66,7 +66,7 @@ final class Store implements ManagedStoreInterface, StoreInterface, ResetInterfa
             $ids = [$ids];
         }
 
-        $this->documents = array_values(array_filter($this->documents, static function (VectorDocument $document) use ($ids): bool {
+        $this->documents = array_values(array_filter($this->documents, static function (VectorDocumentInterface $document) use ($ids): bool {
             return !\in_array((string) $document->getId(), $ids, true);
         }));
     }
@@ -91,9 +91,9 @@ final class Store implements ManagedStoreInterface, StoreInterface, ResetInterfa
 
     /**
      * @param array{
-     *     maxItems?: positive-int,
-     *     filter?: callable(VectorDocument): bool
-     * } $options If maxItems is provided, only the top N results will be returned.
+     *     limit?: positive-int,
+     *     filter?: callable(VectorDocumentInterface): bool
+     * } $options If limit is provided, only the top N results will be returned.
      *            If filter is provided, only documents matching the filter will be considered.
      */
     public function query(QueryInterface $query, array $options = []): iterable
@@ -116,10 +116,15 @@ final class Store implements ManagedStoreInterface, StoreInterface, ResetInterfa
         $this->drop();
     }
 
+    public function count(): int
+    {
+        return \count($this->documents);
+    }
+
     /**
-     * @param array{maxItems?: positive-int, filter?: callable(VectorDocument): bool} $options
+     * @param array{limit?: positive-int, filter?: callable(VectorDocumentInterface): bool} $options
      *
-     * @return iterable<VectorDocument>
+     * @return iterable<VectorDocumentInterface>
      */
     private function queryVector(VectorQuery $query, array $options): iterable
     {
@@ -129,17 +134,17 @@ final class Store implements ManagedStoreInterface, StoreInterface, ResetInterfa
             $documents = array_values(array_filter($documents, $options['filter']));
         }
 
-        yield from $this->distanceCalculator->calculate($documents, $query->getVector(), $options['maxItems'] ?? null);
+        yield from $this->distanceCalculator->calculate($documents, $query->getVector(), $options['limit'] ?? null);
     }
 
     /**
-     * @param array{maxItems?: positive-int, filter?: callable(VectorDocument): bool} $options
+     * @param array{limit?: positive-int, filter?: callable(VectorDocumentInterface): bool} $options
      *
-     * @return iterable<VectorDocument>
+     * @return iterable<VectorDocumentInterface>
      */
     private function queryText(TextQuery $query, array $options): iterable
     {
-        $documents = array_filter($this->documents, static function (VectorDocument $doc) use ($query) {
+        $documents = array_filter($this->documents, static function (VectorDocumentInterface $doc) use ($query) {
             $text = strtolower($doc->getMetadata()->getText() ?? '');
 
             // OR logic: match if ANY of the search texts is found
@@ -156,55 +161,52 @@ final class Store implements ManagedStoreInterface, StoreInterface, ResetInterfa
             $documents = array_values(array_filter($documents, $options['filter']));
         }
 
-        $maxItems = $options['maxItems'] ?? null;
-        yield from null !== $maxItems ? \array_slice($documents, 0, $maxItems) : $documents;
+        $limit = $options['limit'] ?? null;
+        yield from null !== $limit ? \array_slice($documents, 0, $limit) : $documents;
     }
 
     /**
-     * @param array{maxItems?: positive-int, filter?: callable(VectorDocument): bool} $options
+     * @param array{limit?: positive-int, filter?: callable(VectorDocumentInterface): bool} $options
      *
-     * @return iterable<VectorDocument>
+     * @return iterable<VectorDocumentInterface>
      */
     private function queryHybrid(HybridQuery $query, array $options): iterable
     {
+        $texts = array_map('strtolower', $query->getTexts());
+        $semanticRatio = $query->getSemanticRatio();
+
         $vectorResults = iterator_to_array($this->queryVector(
             new VectorQuery($query->getVector()),
-            $options
-        ));
+            array_diff_key($options, ['limit' => true]),
+        ), false);
 
-        $textResults = iterator_to_array($this->queryText(
-            new TextQuery($query->getTexts()),
-            $options
-        ));
+        $distances = array_map(static fn (VectorDocumentInterface $doc): float => $doc->getScore() ?? 0.0, $vectorResults);
+        $minDistance = [] !== $distances ? min($distances) : 0.0;
+        $distanceRange = [] !== $distances ? max($distances) - $minDistance : 0.0;
 
         $mergedResults = [];
-        $seenIds = [];
-
         foreach ($vectorResults as $doc) {
-            $id = (string) $doc->getId();
-            if (!isset($seenIds[$id])) {
-                $mergedResults[] = new VectorDocument(
-                    id: $doc->getId(),
-                    vector: $doc->getVector(),
-                    metadata: $doc->getMetadata(),
-                    score: null !== $doc->getScore() ? $doc->getScore() * $query->getSemanticRatio() : null,
-                );
-                $seenIds[$id] = true;
+            $docText = strtolower($doc->getMetadata()->getText() ?? '');
+            $matchedTexts = 0;
+            foreach ($texts as $text) {
+                if (str_contains($docText, $text)) {
+                    ++$matchedTexts;
+                }
             }
-        }
 
-        foreach ($textResults as $doc) {
-            $id = (string) $doc->getId();
-            if (!isset($seenIds[$id])) {
-                $mergedResults[] = $doc;
-                $seenIds[$id] = true;
+            if (0.0 === $semanticRatio && 0 === $matchedTexts) {
+                continue;
             }
+
+            $vectorDistance = $distanceRange > 0.0 ? (($doc->getScore() ?? 0.0) - $minDistance) / $distanceRange : 0.0;
+            $textDistance = [] !== $texts ? 1.0 - $matchedTexts / \count($texts) : 1.0;
+
+            $mergedResults[] = $doc->withScore($semanticRatio * $vectorDistance + $query->getKeywordRatio() * $textDistance);
         }
 
-        if (isset($options['filter'])) {
-            $mergedResults = array_values(array_filter($mergedResults, $options['filter']));
-        }
+        usort($mergedResults, static fn (VectorDocumentInterface $a, VectorDocumentInterface $b): int => $a->getScore() <=> $b->getScore());
 
-        yield from $mergedResults;
+        $limit = $options['limit'] ?? null;
+        yield from null !== $limit ? \array_slice($mergedResults, 0, $limit) : $mergedResults;
     }
 }

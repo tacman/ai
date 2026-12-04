@@ -12,10 +12,12 @@
 namespace Symfony\AI\Platform\Bridge\Ollama\Tests;
 
 use PHPUnit\Framework\TestCase;
+use Symfony\AI\Platform\Bridge\Ollama\Decision;
 use Symfony\AI\Platform\Bridge\Ollama\Factory;
 use Symfony\AI\Platform\Bridge\Ollama\Ollama;
 use Symfony\AI\Platform\Bridge\Ollama\OllamaClient;
 use Symfony\AI\Platform\Bridge\Ollama\OllamaResultConverter;
+use Symfony\AI\Platform\Bridge\Ollama\TextToSpeech;
 use Symfony\AI\Platform\Capability;
 use Symfony\AI\Platform\Model;
 use Symfony\AI\Platform\Result\RawHttpResult;
@@ -34,6 +36,16 @@ final class OllamaClientTest extends TestCase
 
         $this->assertTrue($client->supports(new Ollama('llama3.2')));
         $this->assertFalse($client->supports(new Model('any-model')));
+    }
+
+    public function testDoesNotSupportDecisionModels()
+    {
+        $this->assertFalse((new OllamaClient(new MockHttpClient()))->supports(new Decision('nimble')));
+    }
+
+    public function testDoesNotSupportTextToSpeechModels()
+    {
+        $this->assertFalse((new OllamaClient(new MockHttpClient()))->supports(new TextToSpeech('phonon')));
     }
 
     public function testOutputStructureIsSupported()
@@ -226,6 +238,7 @@ final class OllamaClientTest extends TestCase
             $this->assertSame(0.2, $json['options']['temperature']);
             $this->assertSame(64, $json['options']['num_predict']);
             $this->assertSame(1024, $json['options']['num_ctx']);
+            $this->assertArrayNotHasKey('options', $json['options']);
 
             return new JsonMockResponse([
                 'model' => 'llama3.2',
@@ -330,6 +343,41 @@ final class OllamaClientTest extends TestCase
                 'truncate' => false,
                 'dimensions' => 512,
                 'temperature' => 0.1,
+            ]
+        );
+
+        $this->assertSame(1, $httpClient->getRequestsCount());
+    }
+
+    public function testEmbedRequestMergesExplicitNestedOptionsWithFlatOptions()
+    {
+        $httpClient = new MockHttpClient(function (string $method, string $url, array $options) {
+            $this->assertSame('http://127.0.0.1:1234/api/embed', $url);
+
+            $json = $this->decodeRequestJson($options);
+
+            $this->assertSame(512, $json['dimensions']);
+            $this->assertSame(0.1, $json['options']['temperature']);
+            $this->assertSame(2048, $json['options']['num_ctx']);
+            $this->assertArrayNotHasKey('options', $json['options']);
+
+            return new JsonMockResponse([
+                'model' => 'embeddinggemma',
+                'embeddings' => [[0.1, 0.2]],
+            ]);
+        }, 'http://127.0.0.1:1234');
+
+        $client = new OllamaClient($httpClient);
+
+        $client->request(
+            new Ollama('embeddinggemma', [Capability::EMBEDDINGS]),
+            'hello',
+            [
+                'dimensions' => 512,
+                'temperature' => 0.1,
+                'options' => [
+                    'num_ctx' => 2048,
+                ],
             ]
         );
 

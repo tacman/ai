@@ -1,1 +1,2 @@
-web: vendor/bin/heroku-php-nginx -C nginx.conf -F fpm_custom.conf public/
+web: cd /app/demo && unset COMPOSER && exec vendor/bin/heroku-php-nginx -C nginx.conf -F fpm_custom.conf public/
+worker: cd /app/demo && exec php bin/console messenger:consume async --no-interaction

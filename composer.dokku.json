@@ -1,0 +1,26 @@
+{
+    "name": "survos/ai-demo-build",
+    "description": "PHP build environment for the Symfony AI demo",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "~8.5.0",
+        "ext-ctype": "*",
+        "ext-gd": "*",
+        "ext-iconv": "*",
+        "ext-intl": "*",
+        "ext-mbstring": "*",
+        "ext-pdo_pgsql": "*",
+        "ext-simplexml": "*",
+        "ext-xml": "*",
+        "ext-zip": "*",
+        "ext-dom": "*",
+        "ext-sodium": "*"
+    },
+    "config": {
+        "bin-dir": "demo/vendor/bin"
+    },
+    "scripts": {
+        "post-install-cmd": "cd demo && COMPOSER=composer.json composer install --no-dev --prefer-dist --optimize-autoloader --no-interaction"
+    }
+}

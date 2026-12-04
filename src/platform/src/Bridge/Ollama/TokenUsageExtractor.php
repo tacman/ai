@@ -35,8 +35,10 @@ final class TokenUsageExtractor implements TokenUsageExtractorInterface
         }
 
         return new TokenUsage(
-            $payload['prompt_eval_count'],
-            $payload['eval_count'],
+            promptTokens: $payload['prompt_eval_count'],
+            completionTokens: $payload['eval_count'],
+            cachedTokens: $payload['prompt_eval_cached_count'] ?? null,
+            model: $payload['model'] ?? null,
         );
     }
 }

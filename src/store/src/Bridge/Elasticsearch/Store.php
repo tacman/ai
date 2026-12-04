@@ -15,6 +15,7 @@ use Symfony\AI\Platform\Vector\NullVector;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\RuntimeException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
@@ -27,25 +28,22 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 final class Store implements ManagedStoreInterface, StoreInterface
 {
-    private readonly string $endpoint;
-
-    /**
-     * @param string $endpoint URL of the Elasticsearch instance, with or without a trailing slash
-     */
     public function __construct(
         private readonly HttpClientInterface $httpClient,
-        string $endpoint,
         private readonly string $indexName,
         private readonly string $vectorsField = '_vectors',
         private readonly int $dimensions = 1536,
-        private readonly string $similarity = 'cosine',
+        private readonly string $metric = 'cosine',
     ) {
-        $this->endpoint = rtrim($endpoint, '/');
     }
 
     public function setup(array $options = []): void
     {
-        $indexExistResponse = $this->httpClient->request('HEAD', \sprintf('%s/%s', $this->endpoint, $this->indexName));
+        if ([] !== $options) {
+            throw new InvalidArgumentException('No supported options.');
+        }
+
+        $indexExistResponse = $this->httpClient->request('HEAD', $this->indexName);
 
         if (200 === $indexExistResponse->getStatusCode()) {
             return;
@@ -56,8 +54,8 @@ final class Store implements ManagedStoreInterface, StoreInterface
                 'properties' => [
                     $this->vectorsField => [
                         'type' => 'dense_vector',
-                        'dims' => $options['dimensions'] ?? $this->dimensions,
-                        'similarity' => $options['similarity'] ?? $this->similarity,
+                        'dims' => $this->dimensions,
+                        'similarity' => $this->metric,
                     ],
                 ],
             ],
@@ -66,7 +64,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
 
     public function drop(array $options = []): void
     {
-        $indexExistResponse = $this->httpClient->request('HEAD', \sprintf('%s/%s', $this->endpoint, $this->indexName));
+        $indexExistResponse = $this->httpClient->request('HEAD', $this->indexName);
 
         if (404 === $indexExistResponse->getStatusCode()) {
             throw new InvalidArgumentException(\sprintf('The index "%s" does not exist.', $this->indexName));
@@ -75,29 +73,43 @@ final class Store implements ManagedStoreInterface, StoreInterface
         $this->request('DELETE', $this->indexName);
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function count(): int
     {
-        if ($documents instanceof VectorDocument) {
+        $result = $this->request('GET', \sprintf('%s/_count', $this->indexName));
+
+        $count = $result['count'] ?? null;
+        if (!\is_int($count)) {
+            return 0;
+        }
+
+        return max(0, $count);
+    }
+
+    public function add(VectorDocumentInterface|array $documents): void
+    {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
-        $documentToIndex = fn (VectorDocument $document): array => [
+        $documentToIndex = fn (VectorDocumentInterface $document): array => [
             'index' => [
                 '_index' => $this->indexName,
                 '_id' => $document->getId(),
             ],
         ];
 
-        $documentToPayload = fn (VectorDocument $document): array => [
+        $documentToPayload = fn (VectorDocumentInterface $document): array => [
             $this->vectorsField => $document->getVector()->getData(),
             'metadata' => json_encode($document->getMetadata()->getArrayCopy()),
         ];
 
-        $this->request('POST', '_bulk', static function () use ($documents, $documentToIndex, $documentToPayload) {
+        $result = $this->request('POST', '_bulk', static function () use ($documents, $documentToIndex, $documentToPayload) {
             foreach ($documents as $document) {
                 yield json_encode($documentToIndex($document)).\PHP_EOL.json_encode($documentToPayload($document)).\PHP_EOL;
             }
         });
+
+        $this->assertBulkSucceeded($result);
     }
 
     public function remove(string|array $ids, array $options = []): void
@@ -117,11 +129,13 @@ final class Store implements ManagedStoreInterface, StoreInterface
             ],
         ];
 
-        $this->request('POST', '_bulk', static function () use ($ids, $documentToDelete) {
+        $result = $this->request('POST', '_bulk', static function () use ($ids, $documentToDelete) {
             foreach ($ids as $id) {
                 yield json_encode($documentToDelete($id)).\PHP_EOL;
             }
         });
+
+        $this->assertBulkSucceeded($result);
     }
 
     public function clear(array $options = []): void
@@ -152,19 +166,48 @@ final class Store implements ManagedStoreInterface, StoreInterface
         }
 
         $vector = $query->getVector();
-        $k = $options['k'] ?? 100;
-        $numCandidates = $options['num_candidates'] ?? max($k * 2, 100);
 
-        $documents = $this->request('POST', \sprintf('%s/_search', $this->indexName), [
+        $k = $options['limit'] ?? 100;
+        if (!\is_int($k)) {
+            throw new InvalidArgumentException('The "limit" option must be an integer.');
+        }
+
+        $numCandidates = $options['num_candidates'] ?? max($k * 2, 100);
+        if (!\is_int($numCandidates)) {
+            throw new InvalidArgumentException('The "num_candidates" option must be an integer.');
+        }
+
+        $payload = [
             'knn' => [
                 'field' => $this->vectorsField,
                 'query_vector' => $vector->getData(),
                 'k' => $k,
                 'num_candidates' => $numCandidates,
             ],
-        ]);
+        ];
 
-        foreach ($documents['hits']['hits'] as $document) {
+        // the hits are capped by "size", which defaults to 10
+        if (isset($options['limit'])) {
+            $payload['size'] = $k;
+        }
+
+        $documents = $this->request('POST', \sprintf('%s/_search', $this->indexName), $payload);
+
+        $hits = $documents['hits'] ?? null;
+        if (!\is_array($hits)) {
+            throw new RuntimeException('The Elasticsearch search response is malformed.');
+        }
+
+        $innerHits = $hits['hits'] ?? null;
+        if (!\is_array($innerHits)) {
+            throw new RuntimeException('The Elasticsearch search response does not contain a result set.');
+        }
+
+        foreach ($innerHits as $document) {
+            if (!\is_array($document)) {
+                throw new RuntimeException('The Elasticsearch search response contains an invalid hit.');
+            }
+
             yield $this->convertToVectorDocument($document);
         }
     }
@@ -172,7 +215,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
     /**
      * @param \Closure|array<string, mixed> $payload
      *
-     * @return array<string, mixed>
+     * @return array<mixed>
      */
     private function request(string $method, string $path, \Closure|array $payload = []): array
     {
@@ -191,26 +234,121 @@ final class Store implements ManagedStoreInterface, StoreInterface
             ];
         }
 
-        $response = $this->httpClient->request($method, \sprintf('%s/%s', $this->endpoint, $path), $finalOptions);
+        $response = $this->httpClient->request($method, $path, $finalOptions);
 
         return $response->toArray();
     }
 
     /**
-     * @param array{
-     *     '_id'?: string,
-     *     '_source': array<string, mixed>,
-     *     '_score': float,
-     * } $document
+     * A bulk request is answered with 200 even when individual operations failed.
+     *
+     * @param array<mixed> $result
      */
-    private function convertToVectorDocument(array $document): VectorDocument
+    private function assertBulkSucceeded(array $result): void
+    {
+        if (true !== ($result['errors'] ?? false)) {
+            return;
+        }
+
+        $items = \is_array($result['items'] ?? null) ? $result['items'] : [];
+        $failures = [];
+        foreach ($items as $item) {
+            $operation = \is_array($item) ? current($item) : false;
+            if (\is_array($operation) && \is_array($operation['error'] ?? null)) {
+                $failures[] = $operation;
+            }
+        }
+
+        $message = \sprintf('Failed to process %d of %d bulk operation(s) on the "%s" index', \count($failures), \count($items), $this->indexName);
+
+        if ([] !== $failures) {
+            $id = $failures[0]['_id'] ?? '';
+            $message .= \sprintf(', first error for document "%s": %s', \is_string($id) ? $id : '', $this->describeError($failures[0]['error']));
+
+            $cause = $failures[0]['error']['caused_by'] ?? null;
+            if (\is_array($cause)) {
+                $message .= \sprintf(' (caused by %s)', $this->describeError($cause));
+            }
+        }
+
+        throw new RuntimeException($message.'.');
+    }
+
+    /**
+     * @param array<mixed> $error
+     */
+    private function describeError(array $error): string
+    {
+        $type = $error['type'] ?? null;
+        $reason = $error['reason'] ?? null;
+
+        return \sprintf('[%s] %s', \is_string($type) ? $type : 'unknown', \is_string($reason) ? $reason : 'no reason given');
+    }
+
+    /**
+     * @param array<mixed> $document
+     */
+    private function convertToVectorDocument(array $document): VectorDocumentInterface
     {
         $id = $document['_id'] ?? throw new InvalidArgumentException('Missing "_id" field in the document data.');
+        if (!\is_string($id)) {
+            throw new InvalidArgumentException('The document "_id" field must be a string.');
+        }
 
-        $vector = !\array_key_exists($this->vectorsField, $document['_source']) || null === $document['_source'][$this->vectorsField]
-            ? new NullVector()
-            : new Vector($document['_source'][$this->vectorsField]);
+        $source = $document['_source'] ?? null;
+        if (!\is_array($source)) {
+            throw new InvalidArgumentException('Missing "_source" field in the document data.');
+        }
 
-        return new VectorDocument(Uuid::fromString($id), $vector, new Metadata(json_decode($document['_source']['metadata'], true)), $document['_score'] ?? null);
+        $rawVector = $source[$this->vectorsField] ?? null;
+        if (null === $rawVector) {
+            $vector = new NullVector();
+        } else {
+            if (!\is_array($rawVector)) {
+                throw new InvalidArgumentException('The document vector must be an array of numbers.');
+            }
+
+            $components = [];
+            foreach ($rawVector as $component) {
+                if (!\is_int($component) && !\is_float($component)) {
+                    throw new InvalidArgumentException('The document vector must contain only numbers.');
+                }
+
+                $components[] = (float) $component;
+            }
+
+            $vector = new Vector($components);
+        }
+
+        $rawMetadata = $source['metadata'] ?? null;
+        if (!\is_string($rawMetadata)) {
+            throw new InvalidArgumentException('The document metadata must be a JSON encoded string.');
+        }
+
+        $metadata = json_decode($rawMetadata, true);
+        if (!\is_array($metadata)) {
+            throw new InvalidArgumentException('The document metadata is not a valid JSON object.');
+        }
+
+        $normalizedMetadata = [];
+        foreach ($metadata as $key => $value) {
+            if (!\is_string($key)) {
+                throw new InvalidArgumentException('The document metadata must be keyed by strings.');
+            }
+
+            $normalizedMetadata[$key] = $value;
+        }
+
+        $score = $document['_score'] ?? null;
+        if (null !== $score && !\is_int($score) && !\is_float($score)) {
+            throw new InvalidArgumentException('The document "_score" field must be a number.');
+        }
+
+        return new VectorDocument(
+            Uuid::fromString($id),
+            $vector,
+            new Metadata($normalizedMetadata),
+            null === $score ? null : (float) $score,
+        );
     }
 }

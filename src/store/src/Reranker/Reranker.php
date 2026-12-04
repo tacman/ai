@@ -14,7 +14,7 @@ namespace Symfony\AI\Store\Reranker;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\AI\Platform\PlatformInterface;
-use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 
 /**
  * Platform-based reranker that delegates to PlatformInterface for cross-encoder scoring.
@@ -30,14 +30,14 @@ final class Reranker implements RerankerInterface
     ) {
     }
 
-    public function rerank(string $query, array $documents, int $topK = 5): array
+    public function rerank(string $query, array $documents, int $limit = 5): array
     {
         if ([] === $documents) {
             return [];
         }
 
         $texts = array_map(
-            static fn (VectorDocument $doc): string => $doc->getMetadata()->getText()
+            static fn (VectorDocumentInterface $doc): string => $doc->getMetadata()->getText()
                 ?? $doc->getMetadata()->getSource() ?? '',
             $documents,
         );
@@ -49,14 +49,14 @@ final class Reranker implements RerankerInterface
             ->asReranking();
 
         usort($entries, static fn ($a, $b): int => $b->getScore() <=> $a->getScore());
-        $entries = \array_slice($entries, 0, $topK);
+        $entries = \array_slice($entries, 0, $limit);
 
         $reranked = [];
         foreach ($entries as $entry) {
             $reranked[] = $documents[$entry->getIndex()]->withScore($entry->getScore());
         }
 
-        $this->logger->debug('Reranking completed, returning {topK} documents', ['topK' => \count($reranked)]);
+        $this->logger->debug('Reranking completed, returning {count} documents', ['count' => \count($reranked)]);
 
         return $reranked;
     }

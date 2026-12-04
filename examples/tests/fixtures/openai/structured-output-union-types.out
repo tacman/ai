@@ -1,0 +1,5 @@
+Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\UnionType\UnionTypeDto {
+  +time: Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\UnionType\UnixTimestampUnion {
+    +timestamp: 1697175723
+  }
+}

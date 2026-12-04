@@ -13,6 +13,7 @@ namespace Symfony\AI\Platform\Result;
 
 use Symfony\AI\Platform\Exception\ExceptionInterface;
 use Symfony\AI\Platform\Exception\UnexpectedResultTypeException;
+use Symfony\AI\Platform\Job\JobHandle;
 use Symfony\AI\Platform\Metadata\MetadataAwareTrait;
 use Symfony\AI\Platform\Metadata\StreamListener as MetaDataStreamListener;
 use Symfony\AI\Platform\ResultConverterInterface;
@@ -55,6 +56,28 @@ final class DeferredResult
         private readonly RawResultInterface $rawResult,
         private readonly array $options = [],
     ) {
+    }
+
+    /**
+     * @return array{
+     *     state: 'pending'|'converted'|'failed',
+     *     options: array<string, mixed>,
+     *     metadata: array<string, mixed>|null,
+     *     error: string|null
+     * }
+     */
+    public function __debugInfo(): array
+    {
+        return [
+            'state' => match (true) {
+                null !== $this->conversionFailure => 'failed',
+                $this->isConverted => 'converted',
+                default => 'pending',
+            },
+            'options' => $this->options,
+            'metadata' => $this->metadata?->all(),
+            'error' => $this->conversionFailure?->getMessage(),
+        ];
     }
 
     /**
@@ -152,11 +175,23 @@ final class DeferredResult
     }
 
     /**
-     * @return object|array<string, mixed>
+     * @throws ExceptionInterface when the provider answered with a result instead of a job
+     */
+    public function asJob(): JobHandle
+    {
+        return $this->as(JobResult::class)->getContent();
+    }
+
+    /**
+     * @template T of object
+     *
+     * @param class-string<T>|null $class The class the structured output is expected to be an instance of
+     *
+     * @return ($class is null ? object|array<string, mixed> : T)
      *
      * @throws ExceptionInterface
      */
-    public function asObject(): object|array
+    public function asObject(?string $class = null): object|array
     {
         $result = $this->getResult();
 
@@ -185,10 +220,10 @@ final class DeferredResult
                 throw new UnexpectedResultTypeException(ObjectResult::class, StreamResult::class);
             }
 
-            return $finalResult->getContent();
+            return $this->assertObjectType($finalResult->getContent(), $class);
         }
 
-        return $this->as(ObjectResult::class)->getContent();
+        return $this->assertObjectType($this->as(ObjectResult::class)->getContent(), $class);
     }
 
     /**

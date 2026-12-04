@@ -1,0 +1,114 @@
+
+=== Testing with model: claude-sonnet-4-5-20250929 ===
+
+Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\ShippingOrder\ShippingOrder {
+  +recipientName: "John Doe"
+  +priority: Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\ShippingOrder\ShippingPriority {
+    +name: "Express"
+    +value: "express"
+  }
+  +deliverBy: DateTimeImmutable @1773532800 {
+    date: 2026-03-15 00:00:00.0 +00:00
+  }
+  +address: Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\ShippingOrder\Address {
+    +street: "123 Main St"
+    +city: "Springfield"
+    +zip: "62701"
+  }
+  +items: array:2 [
+    0 => Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\ShippingOrder\OrderItem {
+      +name: "Widget"
+      +quantity: 3
+      +price: 9.99
+    }
+    1 => Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\ShippingOrder\OrderItem {
+      +name: "Gadget"
+      +quantity: 1
+      +price: 24.99
+    }
+  ]
+}
+Perfect! I've successfully created an express shipping order with the following details:
+
+- **Recipient:** John Doe
+- **Delivery Address:** 123 Main St, Springfield, 62701
+- **Priority:** Express
+- **Deliver By:** March 15, 2026
+- **Items:**
+  - 3x Widget at $9.99 each
+  - 1x Gadget at $24.99
+
+The shipping order has been created and is ready for processing!
+
+=== Testing with model: gpt-5-mini ===
+
+Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\ShippingOrder\ShippingOrder {
+  +recipientName: "John Doe"
+  +priority: Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\ShippingOrder\ShippingPriority {
+    +name: "Express"
+    +value: "express"
+  }
+  +deliverBy: DateTimeImmutable @1773532800 {
+    date: 2026-03-15 00:00:00.0 +00:00
+  }
+  +address: Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\ShippingOrder\Address {
+    +street: "123 Main St"
+    +city: "Springfield"
+    +zip: "62701"
+  }
+  +items: array:2 [
+    0 => Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\ShippingOrder\OrderItem {
+      +name: "Widget"
+      +quantity: 3
+      +price: 9.99
+    }
+    1 => Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\ShippingOrder\OrderItem {
+      +name: "Gadget"
+      +quantity: 1
+      +price: 24.99
+    }
+  ]
+}
+Shipping order created.
+
+Summary:
+- Recipient: John Doe
+- Priority: express
+- Deliver by: 2026-03-15
+- Address: 123 Main St, Springfield, 62701
+- Items:
+  - Widget — quantity: 3 — $9.99 each
+  - Gadget — quantity: 1 — $24.99 each
+
+If you want a printable label, tracking number, or to change delivery options, tell me what you'd like.
+
+=== Testing with model: gemini-2.5-flash ===
+
+Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\ShippingOrder\ShippingOrder {
+  +recipientName: "John Doe"
+  +priority: Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\ShippingOrder\ShippingPriority {
+    +name: "Express"
+    +value: "express"
+  }
+  +deliverBy: DateTimeImmutable @1773532800 {
+    date: 2026-03-15 00:00:00.0 UTC (+00:00)
+  }
+  +address: Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\ShippingOrder\Address {
+    +street: "123 Main St"
+    +city: "Springfield"
+    +zip: "62701"
+  }
+  +items: array:2 [
+    0 => Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\ShippingOrder\OrderItem {
+      +name: "Widget"
+      +quantity: 3
+      +price: 9.99
+    }
+    1 => Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\ShippingOrder\OrderItem {
+      +name: "Gadget"
+      +quantity: 1
+      +price: 24.99
+    }
+  ]
+}
+OK. I have created an express shipping order for John Doe at 123 Main St, Springfield, 62701 to be delivered by 2026-03-15 with 3 Widgets and 1 Gadget.

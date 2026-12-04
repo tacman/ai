@@ -34,6 +34,7 @@ final class TokenUsageExtractorTest extends TestCase
     {
         $extractor = new TokenUsageExtractor();
         $result = new InMemoryRawResult([
+            'model' => 'mistral-embed',
             'usage' => [
                 'prompt_tokens' => 10,
                 'total_tokens' => 10,
@@ -43,11 +44,12 @@ final class TokenUsageExtractorTest extends TestCase
         $tokenUsage = $extractor->extract($result);
 
         $this->assertInstanceOf(TokenUsage::class, $tokenUsage);
-        $this->assertSame(1000, $tokenUsage->getRemainingTokensMinute());
-        $this->assertSame(1000000, $tokenUsage->getRemainingTokensMonth());
+        $this->assertSame(970, $tokenUsage->getRemainingTokensMinute());
+        $this->assertSame(999970, $tokenUsage->getRemainingTokensMonth());
         $this->assertSame(10, $tokenUsage->getPromptTokens());
         $this->assertNull($tokenUsage->getCompletionTokens());
         $this->assertSame(10, $tokenUsage->getTotalTokens());
+        $this->assertSame('mistral-embed', $tokenUsage->getModel());
     }
 
     public function testItHandlesMissingUsageFields()
@@ -62,11 +64,12 @@ final class TokenUsageExtractorTest extends TestCase
         $tokenUsage = $extractor->extract($result);
 
         $this->assertInstanceOf(TokenUsage::class, $tokenUsage);
-        $this->assertSame(1000, $tokenUsage->getRemainingTokensMinute());
-        $this->assertSame(1000000, $tokenUsage->getRemainingTokensMonth());
+        $this->assertSame(970, $tokenUsage->getRemainingTokensMinute());
+        $this->assertSame(999970, $tokenUsage->getRemainingTokensMonth());
         $this->assertSame(10, $tokenUsage->getPromptTokens());
         $this->assertNull($tokenUsage->getCompletionTokens());
         $this->assertNull($tokenUsage->getTotalTokens());
+        $this->assertNull($tokenUsage->getModel());
     }
 
     private function createResponseObject(): ResponseInterface|MockObject
@@ -74,7 +77,9 @@ final class TokenUsageExtractorTest extends TestCase
         $response = $this->createStub(ResponseInterface::class);
         $response->method('getHeaders')->willReturn([
             'x-ratelimit-limit-tokens-minute' => ['1000'],
+            'x-ratelimit-remaining-tokens-minute' => ['970'],
             'x-ratelimit-limit-tokens-month' => ['1000000'],
+            'x-ratelimit-remaining-tokens-month' => ['999970'],
         ]);
 
         return $response;

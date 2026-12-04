@@ -15,10 +15,12 @@ use Centamiv\Vektor\Core\Config;
 use Centamiv\Vektor\Services\Indexer;
 use Centamiv\Vektor\Services\Optimizer;
 use Centamiv\Vektor\Services\Searcher;
+use Centamiv\Vektor\Storage\Binary\VectorFile;
 use Symfony\AI\Platform\Vector\NullVector;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
 use Symfony\AI\Store\ManagedStoreInterface;
@@ -71,9 +73,9 @@ final class Store implements ManagedStoreInterface, StoreInterface
         $this->filesystem->remove($this->storagePath.'/vektor');
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function add(VectorDocumentInterface|array $documents): void
     {
-        if ($documents instanceof VectorDocument) {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
@@ -122,7 +124,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
 
         $searcher = new Searcher();
 
-        $results = $searcher->search($query->getVector()->getData(), $options['k'] ?? 10, true, true);
+        $results = $searcher->search($query->getVector()->getData(), $options['limit'] ?? 10, true, true);
 
         foreach ($results as $result) {
             yield $this->convertToVectorDocument($result);
@@ -134,6 +136,13 @@ final class Store implements ManagedStoreInterface, StoreInterface
         return VectorQuery::class === $queryClass;
     }
 
+    public function count(): int
+    {
+        // Vektor has no count operation, but the vector file only yields the entries
+        // that are not soft-deleted, so scanning it gives the exact document count
+        return iterator_count((new VectorFile())->scan());
+    }
+
     /**
      * @param array{
      *     id: string,
@@ -142,7 +151,7 @@ final class Store implements ManagedStoreInterface, StoreInterface
      *     metadata: mixed[],
      * } $data
      */
-    private function convertToVectorDocument(array $data): VectorDocument
+    private function convertToVectorDocument(array $data): VectorDocumentInterface
     {
         $id = $data['id'] ?? throw new InvalidArgumentException('Missing "id" field in the document data.');
 

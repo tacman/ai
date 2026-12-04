@@ -16,6 +16,7 @@ use Symfony\AI\Platform\Message\Content\ExecutableCode;
 use Symfony\AI\Platform\Message\Content\Text;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
+use Symfony\AI\Platform\Message\Role;
 
 require_once dirname(__DIR__).'/bootstrap.php';
 
@@ -23,16 +24,14 @@ $platform = Factory::createPlatform(env('ANTHROPIC_API_KEY'), httpClient: http_c
 
 $agent = new Agent($platform, 'claude-sonnet-4-5-20250929');
 
-$tools = [
-    ['type' => 'code_execution_20250825', 'name' => 'code_execution'],
-];
+$serverTools = ['code_execution' => true];
 
 $messages = new MessageBag(
     Message::ofUser('Compute the 10th Fibonacci number using a short Python snippet.'),
 );
 
-$execution = $agent->call($messages, ['tools' => $tools]);
-$messages->add($assistant = Message::ofAssistant($execution->getResult()));
+$execution = $agent->call($messages, ['server_tools' => $serverTools]);
+$assistant = $execution->getMessages()->latestAs(Role::Assistant);
 
 output()->writeln('<info>====== Turn 1 ======</info>');
 foreach ($assistant->getContent() as $part) {
@@ -48,6 +47,5 @@ foreach ($assistant->getContent() as $part) {
 echo \PHP_EOL;
 
 output()->writeln('<info>====== Turn 2 ======</info>');
-$messages->add(Message::ofUser('What number did your snippet print? Answer with the number only.'));
-$execution = $agent->call($messages, ['tools' => $tools]);
+$execution = $agent->call($execution->getMessages()->with(Message::ofUser('What number did your snippet print? Answer with the number only.')), ['server_tools' => $serverTools]);
 output()->writeln('<comment>Assistant:</comment> '.$execution->asText());

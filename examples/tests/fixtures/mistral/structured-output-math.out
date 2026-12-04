@@ -1,0 +1,22 @@
+Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\MathReasoning {
+  +steps: array:4 [
+    0 => Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\Step {
+      +explanation: "Start with the given equation: 8x + 7 = -23. The goal is to isolate the variable x."
+      +output: "8x + 7 = -23"
+    }
+    1 => Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\Step {
+      +explanation: "Subtract 7 from both sides of the equation to eliminate the constant term on the left side."
+      +output: "8x + 7 - 7 = -23 - 7 → 8x = -30"
+    }
+    2 => Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\Step {
+      +explanation: "Divide both sides of the equation by 8 to solve for x."
+      +output: "8x / 8 = -30 / 8 → x = -30 / 8"
+    }
+    3 => Symfony\AI\Platform\Tests\Fixtures\StructuredOutput\Step {
+      +explanation: "Simplify the fraction -30/8 by dividing numerator and denominator by their greatest common divisor, which is 2."
+      +output: "x = -15 / 4"
+    }
+  ]
+  +finalAnswer: "x = -15/4 or x = -3.75"
+  +result: -3.75
+}

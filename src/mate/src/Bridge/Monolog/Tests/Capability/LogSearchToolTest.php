@@ -17,7 +17,10 @@ use PHPUnit\Framework\TestCase;
 use Symfony\AI\Mate\Bridge\Monolog\Capability\LogSearchTool;
 use Symfony\AI\Mate\Bridge\Monolog\Service\LogParser;
 use Symfony\AI\Mate\Bridge\Monolog\Service\LogReader;
+use Symfony\AI\Mate\Discovery\DocBlockParser;
+use Symfony\AI\Mate\Discovery\SchemaGenerator;
 use Symfony\AI\Mate\Encoding\ResponseEncoder;
+use Symfony\AI\Mate\Exception\InvalidArgumentException;
 
 /**
  * @author Johannes Wachter <johannes@sulu.io>
@@ -85,6 +88,42 @@ final class LogSearchToolTest extends TestCase
         $this->assertLessThanOrEqual(2, \count($result['entries']));
     }
 
+    public function testSearchReportsExactTotalWhenNotTruncated()
+    {
+        $result = $this->decodeUntrusted($this->tool->search('', level: 'ERROR'));
+
+        // sample.log + sample.json.log carry exactly 2 ERROR entries (see testReadAllWithLevelFilter)
+        $this->assertCount(2, $result['entries']);
+        $this->assertSame(2, $result['total_matched']);
+        $this->assertFalse($result['truncated']);
+    }
+
+    public function testSearchSignalsTruncationWhenPageFillsAtLimit()
+    {
+        $tempDir = sys_get_temp_dir().'/mate-log-search-tool-test-'.uniqid();
+        mkdir($tempDir, 0755, true);
+
+        $lines = [];
+        for ($i = 1; $i <= 150; ++$i) {
+            $lines[] = \sprintf('[2024-01-01 00:%02d:%02d] app.ERROR: Error number %d [] []', intdiv($i, 60), $i % 60, $i);
+        }
+        file_put_contents($tempDir.'/app.log', implode("\n", $lines)."\n");
+
+        try {
+            $tool = new LogSearchTool(new LogReader(new LogParser(), $tempDir));
+
+            // default limit is 100, the file carries 150 matching entries: reading still
+            // stops at limit, total_matched does not reach past it
+            $result = $this->decodeUntrusted($tool->search('', level: 'ERROR'));
+
+            $this->assertCount(100, $result['entries']);
+            $this->assertSame(100, $result['total_matched'], 'total_matched is the size of the returned page, not an exact total beyond limit');
+            $this->assertTrue($result['truncated'], 'truncated signals the page filled up, i.e. more matches may exist');
+        } finally {
+            $this->removeDirectory($tempDir);
+        }
+    }
+
     public function testSearchRegex()
     {
         $result = $this->decodeUntrusted($this->tool->search('Database.*failed', regex: true));
@@ -142,11 +181,42 @@ final class LogSearchToolTest extends TestCase
 
     public function testTail()
     {
+        // A checkout gives both fixtures the same mtime, so which one is "newest" would
+        // otherwise depend on LogReader's tie-break rule rather than this test's intent.
+        touch($this->fixturesDir.'/sample.json.log', time() + 60);
+
         $result = $this->decodeUntrusted($this->tool->tail(10));
 
+        // tail() reads only the newest file of the context (sample.json.log, 5 entries).
         $this->assertArrayHasKey('entries', $result);
         $this->assertNotEmpty($result['entries']);
         $this->assertLessThanOrEqual(10, \count($result['entries']));
+        $this->assertSame(5, $result['total_matched']);
+        $this->assertFalse($result['truncated']);
+    }
+
+    public function testTailReportsTruncationWhenMatchesExceedLimit()
+    {
+        $tempDir = sys_get_temp_dir().'/mate-log-search-tool-test-'.uniqid();
+        mkdir($tempDir, 0755, true);
+
+        $lines = [];
+        for ($i = 1; $i <= 30; ++$i) {
+            $lines[] = \sprintf('[2024-01-01 00:%02d:00] app.ERROR: Error number %d [] []', $i, $i);
+        }
+        file_put_contents($tempDir.'/app.log', implode("\n", $lines)."\n");
+
+        try {
+            $tool = new LogSearchTool(new LogReader(new LogParser(), $tempDir));
+
+            $result = $this->decodeUntrusted($tool->tail(10, level: 'ERROR'));
+
+            $this->assertCount(10, $result['entries']);
+            $this->assertSame(30, $result['total_matched']);
+            $this->assertTrue($result['truncated']);
+        } finally {
+            $this->removeDirectory($tempDir);
+        }
     }
 
     public function testTailWithLevel()
@@ -307,12 +377,177 @@ final class LogSearchToolTest extends TestCase
         }
     }
 
+    public function testSearchWithoutTermFiltersByLevelOnly()
+    {
+        // Regression test: an ERROR-level entry whose message never contains the literal
+        // word "error" must still be found when filtering by level alone, without a term.
+        $result = $this->decodeUntrusted($this->createTermOptionalTool()->search(level: 'ERROR'));
+
+        $this->assertArrayHasKey('entries', $result);
+        $this->assertCount(1, $result['entries']);
+        $this->assertSame('ERROR', $result['entries'][0]['level']);
+        $this->assertStringContainsString('No route found', $result['entries'][0]['message']);
+    }
+
+    public function testSearchWithoutTermFiltersByChannelOnly()
+    {
+        $result = $this->decodeUntrusted($this->createTermOptionalTool()->search(channel: 'security'));
+
+        $this->assertArrayHasKey('entries', $result);
+        $this->assertCount(1, $result['entries']);
+        $this->assertSame('security', $result['entries'][0]['channel']);
+    }
+
+    public function testSearchWithoutTermReturnsAllEntriesWithinBounds()
+    {
+        $result = $this->decodeUntrusted($this->createTermOptionalTool()->search());
+
+        $this->assertArrayHasKey('entries', $result);
+        $this->assertCount(3, $result['entries']);
+    }
+
+    public function testSearchWithTermStillFiltersByText()
+    {
+        $result = $this->decodeUntrusted($this->createTermOptionalTool()->search('Deprecated'));
+
+        $this->assertArrayHasKey('entries', $result);
+        $this->assertCount(1, $result['entries']);
+        $this->assertStringContainsString('Deprecated function called', $result['entries'][0]['message']);
+    }
+
+    public function testSearchRegexWithoutTermThrows()
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        $this->createTermOptionalTool()->search(regex: true);
+    }
+
+    public function testSearchSchemaDoesNotRequireTerm()
+    {
+        $method = new \ReflectionMethod(LogSearchTool::class, 'search');
+        $schema = (new SchemaGenerator(new DocBlockParser()))->generate($method);
+
+        $this->assertNotContains('term', $schema['required'] ?? []);
+        $this->assertSame(['null', 'string'], $schema['properties']['term']['type']);
+    }
+
+    public function testSearchReadsCompressedRotationsAfterThePlainFiles()
+    {
+        $dir = $this->createDirectoryWithCompressedRotation();
+
+        try {
+            $tool = new LogSearchTool(new LogReader(new LogParser(), $dir));
+
+            $result = $this->decodeUntrusted($tool->search('Deploy'));
+
+            $this->assertSame(['dev.log', 'dev-2026-09-26.log.gz'], array_column($result['entries'], 'source_file'));
+            $this->assertSame([], $result['skipped_files']);
+        } finally {
+            $this->removeDirectory($dir);
+        }
+    }
+
+    public function testSearchContextReadsCompressedRotations()
+    {
+        $dir = $this->createDirectoryWithCompressedRotation();
+
+        try {
+            $tool = new LogSearchTool(new LogReader(new LogParser(), $dir));
+
+            $result = $this->decodeUntrusted($tool->searchContext('user_id', '1187'));
+
+            $this->assertSame(['dev-2026-09-26.log.gz'], array_column($result['entries'], 'source_file'));
+        } finally {
+            $this->removeDirectory($dir);
+        }
+    }
+
+    public function testSearchReportsNoSkippedFilesWithoutCompressedRotations()
+    {
+        $result = $this->decodeUntrusted($this->tool->search('logged in'));
+
+        $this->assertSame([], $result['skipped_files']);
+    }
+
+    public function testSearchNamesACompressedRotationItStoppedReadingAtTheCap()
+    {
+        $dir = $this->createDirectoryWithCompressedRotation();
+
+        try {
+            $tool = new LogSearchTool(new LogReader(new LogParser(), $dir, compressedBytes: 10));
+
+            $result = $this->decodeUntrusted($tool->search('Deploy'), DecodeOptions::lenient());
+
+            $this->assertSame(['dev.log'], array_column($result['entries'], 'source_file'));
+            $this->assertEqualsCanonicalizing(['dev-2026-09-26.log.gz', 'dev.log.1.gz'], $result['skipped_files']);
+        } finally {
+            $this->removeDirectory($dir);
+        }
+    }
+
+    public function testListFilesListsCompressedRotations()
+    {
+        $dir = $this->createDirectoryWithCompressedRotation();
+
+        try {
+            $tool = new LogSearchTool(new LogReader(new LogParser(), $dir));
+
+            $result = $this->decodeUntrusted($tool->listFiles());
+
+            $this->assertEqualsCanonicalizing(['dev.log', 'dev-2026-09-26.log.gz', 'dev.log.1.gz'], array_column($result['files'], 'name'));
+            $this->assertSame([], $result['skipped_files']);
+        } finally {
+            $this->removeDirectory($dir);
+        }
+    }
+
+    public function testToolDescriptionsMentionSkippedFiles()
+    {
+        $reflection = new \ReflectionClass(LogSearchTool::class);
+
+        foreach (['search', 'searchContext', 'listFiles'] as $method) {
+            $attribute = $reflection->getMethod($method)->getAttributes()[0]->newInstance();
+
+            $this->assertStringContainsString('skipped_files', $attribute->description ?? '');
+        }
+    }
+
+    private function createDirectoryWithCompressedRotation(): string
+    {
+        $dir = sys_get_temp_dir().'/monolog_gz_'.uniqid();
+        mkdir($dir);
+        file_put_contents($dir.'/dev.log', "[2026-09-27 08:01:00] app.INFO: Deploy finished {\"user_id\":1251} []\n");
+        file_put_contents($dir.'/dev-2026-09-26.log.gz', (string) gzencode("[2026-09-26 16:11:00] app.ERROR: Deploy broke {\"user_id\":1187} []\n"));
+        file_put_contents($dir.'/dev.log.1.gz', (string) gzencode("[2026-09-25 10:00:00] app.INFO: Older {} []\n"));
+
+        return $dir;
+    }
+
     private function createMultiKernelTool(): LogSearchTool
     {
         return new LogSearchTool(new LogReader(new LogParser(), [
             'website' => $this->fixturesDir,
             'admin' => $this->fixturesDir.'/logs',
         ]));
+    }
+
+    private function createTermOptionalTool(): LogSearchTool
+    {
+        return new LogSearchTool(new LogReader(new LogParser(), $this->fixturesDir.'/term-optional'));
+    }
+
+    private function removeDirectory(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+
+        $files = array_diff(scandir($dir), ['.', '..']);
+        foreach ($files as $file) {
+            $path = $dir.'/'.$file;
+            is_dir($path) ? $this->removeDirectory($path) : unlink($path);
+        }
+        rmdir($dir);
     }
 
     /**

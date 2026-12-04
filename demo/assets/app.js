@@ -1,13 +1,14 @@
 import './bootstrap.js';
 import 'bootstrap/dist/css/bootstrap.min.css';
+import './styles/tokens.css';
 import './styles/app.css';
-import './styles/blog.css';
 import './styles/crop.css';
-import './styles/document.css';
 import './styles/recipe.css';
-import './styles/speech.css';
-import './styles/stream.css';
-import './styles/youtube.css';
-import './styles/video.css';
-import './styles/wikipedia.css';
 import './styles/movies.css';
+import './styles/mcp.css';
+import './styles/blog-tags.css';
+
+// Embedded in an iframe, e.g. in slides: hide the scrollbars, scrolling still works
+if (window.top !== window.self) {
+    document.documentElement.classList.add('in-iframe');
+}

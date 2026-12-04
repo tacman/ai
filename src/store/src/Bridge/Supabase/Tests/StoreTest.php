@@ -23,6 +23,7 @@ use Symfony\AI\Store\Query\VectorQuery;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\JsonMockResponse;
 use Symfony\Component\HttpClient\Response\MockResponse;
+use Symfony\Component\HttpClient\ScopingHttpClient;
 use Symfony\Component\Uid\Uuid;
 
 class StoreTest extends TestCase
@@ -112,12 +113,14 @@ class StoreTest extends TestCase
 
     public function testQueryHandlesLimitOption()
     {
-        $httpClient = new MockHttpClient(new JsonMockResponse([]));
+        $response = new JsonMockResponse([]);
+        $httpClient = new MockHttpClient($response);
         $store = $this->createStore($httpClient);
         $result = iterator_to_array($store->query(new VectorQuery(new Vector([1.0, 2.0])), ['limit' => 1]));
 
         $this->assertSame([], $result);
         $this->assertSame(1, $httpClient->getRequestsCount());
+        $this->assertSame(1, json_decode($response->getRequestOptions()['body'], true)['match_count']);
     }
 
     public function testQueryThrowsExceptionForWrongVectorDimension()
@@ -143,7 +146,7 @@ class StoreTest extends TestCase
         ];
         $httpClient = new MockHttpClient(new JsonMockResponse($expectedResponse));
         $store = $this->createStore($httpClient, 3);
-        $result = iterator_to_array($store->query(new VectorQuery(new Vector([1.0, 2.0, 3.0])), ['max_items' => 5, 'min_score' => 0.7]));
+        $result = iterator_to_array($store->query(new VectorQuery(new Vector([1.0, 2.0, 3.0])), ['limit' => 5, 'min_score' => 0.7]));
 
         $this->assertCount(1, $result);
         $this->assertInstanceOf(VectorDocument::class, $result[0]);
@@ -175,7 +178,7 @@ class StoreTest extends TestCase
         $httpClient = new MockHttpClient(new JsonMockResponse($expectedResponse));
         $store = $this->createStore($httpClient, 2);
 
-        $result = iterator_to_array($store->query(new VectorQuery(new Vector([1.0, 2.0])), ['max_items' => 2, 'min_score' => 0.8]));
+        $result = iterator_to_array($store->query(new VectorQuery(new Vector([1.0, 2.0])), ['limit' => 2, 'min_score' => 0.8]));
 
         $this->assertCount(2, $result);
         $this->assertInstanceOf(VectorDocument::class, $result[0]);
@@ -237,6 +240,32 @@ class StoreTest extends TestCase
     {
         $store = $this->createStore(new MockHttpClient());
         $this->assertFalse($store->supports(HybridQuery::class));
+    }
+
+    public function testCountReturnsDocumentCount()
+    {
+        $httpClient = new MockHttpClient(new MockResponse('[]', [
+            'http_code' => 200,
+            'response_headers' => [
+                'content-range' => '0-0/42',
+            ],
+        ]));
+
+        $store = $this->createStore($httpClient);
+
+        $this->assertSame(42, $store->count());
+        $this->assertSame(1, $httpClient->getRequestsCount());
+    }
+
+    public function testCountReturnsZeroWhenNoContentRangeHeader()
+    {
+        $httpClient = new MockHttpClient(new MockResponse('[]', [
+            'http_code' => 200,
+        ]));
+
+        $store = $this->createStore($httpClient);
+
+        $this->assertSame(0, $store->count());
     }
 
     public function testRemoveSingleDocument()
@@ -339,39 +368,13 @@ class StoreTest extends TestCase
         $store->clear();
     }
 
-    public function testStoreNormalizesTrailingSlashOnEndpoint()
-    {
-        $requestedUrl = null;
-        $httpClient = new MockHttpClient(static function (string $method, string $url) use (&$requestedUrl): MockResponse {
-            $requestedUrl = $url;
-
-            return new MockResponse('', ['http_code' => 201]);
-        });
-
-        $store = new SupabaseStore(
-            $httpClient,
-            'https://test.supabase.co/',
-            'test-api-key',
-            'documents',
-            'embedding',
-            2,
-            'match_documents'
-        );
-
-        $store->add(new VectorDocument(Uuid::v4(), new Vector([0.1, 0.2]), new Metadata([])));
-
-        $this->assertSame('https://test.supabase.co/rest/v1/documents', $requestedUrl);
-    }
-
-    private function createStore(MockHttpClient $httpClient, ?int $vectorDimension = 2): SupabaseStore
+    private function createStore(MockHttpClient $httpClient, ?int $dimensions = 2): SupabaseStore
     {
         return new SupabaseStore(
-            $httpClient,
-            'https://test.supabase.co',
-            'test-api-key',
+            ScopingHttpClient::forBaseUri($httpClient, 'https://test.supabase.co/'),
             'documents',
             'embedding',
-            $vectorDimension,
+            $dimensions,
             'match_documents'
         );
     }

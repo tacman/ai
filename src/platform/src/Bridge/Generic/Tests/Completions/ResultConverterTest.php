@@ -20,6 +20,7 @@ use Symfony\AI\Platform\Exception\ContentFilterException;
 use Symfony\AI\Platform\Exception\ExceedContextSizeException;
 use Symfony\AI\Platform\Exception\IncompleteStreamException;
 use Symfony\AI\Platform\Exception\MalformedToolCallException;
+use Symfony\AI\Platform\Exception\MaxOutputTokensException;
 use Symfony\AI\Platform\Exception\RateLimitExceededException;
 use Symfony\AI\Platform\Exception\RuntimeException;
 use Symfony\AI\Platform\Exception\ServerException;
@@ -40,6 +41,9 @@ use Symfony\AI\Platform\Result\Stream\Delta\ToolInputDelta;
 use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\TextResult;
 use Symfony\AI\Platform\Result\ToolCallResult;
+use Symfony\AI\Platform\TokenUsage\TokenUsage;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Contracts\HttpClient\Exception\ClientExceptionInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
 
@@ -130,9 +134,51 @@ class ResultConverterTest extends TestCase
         ]);
 
         $this->expectException(MalformedToolCallException::class);
-        $this->expectExceptionMessage('Model returned malformed JSON arguments for the "get_weather" tool: "Syntax error"');
+        $this->expectExceptionMessage('Model returned malformed JSON arguments for the "get_weather" tool: "Syntax error');
 
         $converter->convert(new RawHttpResult($httpResponse));
+    }
+
+    #[DataProvider('provideToolCallArgumentsCutByLength')]
+    public function testConvertThrowsMaxOutputTokensExceptionWhenLengthFinishReasonCutsAToolCall(string $arguments)
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createMock(ResponseInterface::class);
+        $httpResponse->method('toArray')->willReturn([
+            'choices' => [
+                [
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => null,
+                        'tool_calls' => [
+                            [
+                                'id' => 'call_123',
+                                'type' => 'function',
+                                'function' => [
+                                    'name' => 'save_note',
+                                    'arguments' => $arguments,
+                                ],
+                            ],
+                        ],
+                    ],
+                    'finish_reason' => 'length',
+                ],
+            ],
+        ]);
+
+        $this->expectException(MaxOutputTokensException::class);
+        $this->expectExceptionMessage('Model truncated the response inside a tool call after reaching the output token limit.');
+
+        $converter->convert(new RawHttpResult($httpResponse));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function provideToolCallArgumentsCutByLength(): iterable
+    {
+        yield 'mid-arguments' => ['{"title":"Test","body":"Call me Ishmael. Some years ago'];
+        yield 'before any arguments' => [''];
     }
 
     public function testConvertToolWithEmptyArgsCallResult()
@@ -204,6 +250,109 @@ class ResultConverterTest extends TestCase
         $this->assertSame('call_123', $toolCalls[0]->getId());
         $this->assertSame('test_function', $toolCalls[0]->getName());
         $this->assertSame([], $toolCalls[0]->getArguments());
+    }
+
+    public function testConvertToolCallResultWithStopFinishReason()
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createMock(ResponseInterface::class);
+        $httpResponse->method('toArray')->willReturn([
+            'choices' => [
+                [
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => null,
+                        'tool_calls' => [
+                            [
+                                'id' => 'call_123',
+                                'type' => 'function',
+                                'function' => [
+                                    'name' => 'test_function',
+                                    'arguments' => '{"arg1": "value1"}',
+                                ],
+                            ],
+                        ],
+                    ],
+                    'finish_reason' => 'stop',
+                ],
+            ],
+        ]);
+
+        $result = $converter->convert(new RawHttpResult($httpResponse));
+
+        $this->assertInstanceOf(ToolCallResult::class, $result);
+        $toolCalls = $result->getContent();
+        $this->assertCount(1, $toolCalls);
+        $this->assertSame('call_123', $toolCalls[0]->getId());
+        $this->assertSame('test_function', $toolCalls[0]->getName());
+        $this->assertSame(['arg1' => 'value1'], $toolCalls[0]->getArguments());
+        $this->assertSame('stop', $result->getMetadata()->get('finish_reason')->getRaw());
+    }
+
+    public function testConvertTextResultWithNullContent()
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createMock(ResponseInterface::class);
+        $httpResponse->method('toArray')->willReturn([
+            'choices' => [
+                [
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => null,
+                    ],
+                    'finish_reason' => 'stop',
+                ],
+            ],
+        ]);
+
+        $result = $converter->convert(new RawHttpResult($httpResponse));
+
+        $this->assertInstanceOf(TextResult::class, $result);
+        $this->assertSame('', $result->getContent());
+    }
+
+    public function testConvertTextResultFromToolCallsFinishReasonWithContentOnly()
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createMock(ResponseInterface::class);
+        $httpResponse->method('toArray')->willReturn([
+            'choices' => [
+                [
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => '{"recipe":"Pasta Carbonara"}',
+                    ],
+                    'finish_reason' => 'tool_calls',
+                ],
+            ],
+        ]);
+
+        $result = $converter->convert(new RawHttpResult($httpResponse));
+
+        $this->assertInstanceOf(TextResult::class, $result);
+        $this->assertSame('{"recipe":"Pasta Carbonara"}', $result->getContent());
+        $this->assertSame('tool_calls', $result->getMetadata()->get('finish_reason')->getRaw());
+    }
+
+    public function testConvertThrowsOnToolCallsFinishReasonWithoutToolCallsOrContent()
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createMock(ResponseInterface::class);
+        $httpResponse->method('toArray')->willReturn([
+            'choices' => [
+                [
+                    'message' => [
+                        'role' => 'assistant',
+                    ],
+                    'finish_reason' => 'tool_calls',
+                ],
+            ],
+        ]);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Unsupported finish reason "tool_calls"');
+
+        $converter->convert(new RawHttpResult($httpResponse));
     }
 
     public function testConvertMultipleChoices()
@@ -282,6 +431,36 @@ class ResultConverterTest extends TestCase
 
         $this->expectException(AuthenticationException::class);
         $this->expectExceptionMessage('Invalid API key provided: sk-invalid');
+
+        $converter->convert(new RawHttpResult($httpResponse));
+    }
+
+    public function testThrowsAuthenticationExceptionOnDetailOnlyErrorPayload()
+    {
+        $converter = new ResultConverter();
+        $httpResponse = self::createMock(ResponseInterface::class);
+        $httpResponse->method('getStatusCode')->willReturn(401);
+        $httpResponse->method('getContent')->willReturn(json_encode([
+            'detail' => 'User not found',
+        ]));
+
+        $this->expectException(AuthenticationException::class);
+        $this->expectExceptionMessage('User not found');
+
+        $converter->convert(new RawHttpResult($httpResponse));
+    }
+
+    public function testFallsBackToTheGenericMessageOnANonStringDetail()
+    {
+        $converter = new ResultConverter();
+        $httpResponse = self::createMock(ResponseInterface::class);
+        $httpResponse->method('getStatusCode')->willReturn(401);
+        $httpResponse->method('getContent')->willReturn(json_encode([
+            'detail' => [['loc' => ['header', 'authorization'], 'msg' => 'Field required', 'type' => 'missing']],
+        ]));
+
+        $this->expectException(AuthenticationException::class);
+        $this->expectExceptionMessage('Authentication failed.');
 
         $converter->convert(new RawHttpResult($httpResponse));
     }
@@ -372,6 +551,69 @@ class ResultConverterTest extends TestCase
 
         $this->expectException(BadRequestException::class);
         $this->expectExceptionMessage('Bad Request');
+
+        $converter->convert(new RawHttpResult($httpResponse));
+    }
+
+    /**
+     * @param class-string<\Throwable> $exception
+     */
+    #[DataProvider('provideTopLevelErrorMessages')]
+    public function testThrowsWithTheErrorMessageFromATopLevelMessage(int $statusCode, string $message, string $exception)
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createResponse(json_encode(['message' => $message, 'type' => 'invalid_request_error']), $statusCode);
+
+        $this->expectException($exception);
+        $this->expectExceptionMessage($message);
+
+        $converter->convert(new RawHttpResult($httpResponse));
+    }
+
+    /**
+     * @return iterable<string, array{int, string, class-string<\Throwable>}>
+     */
+    public static function provideTopLevelErrorMessages(): iterable
+    {
+        yield 'unauthorized' => [401, 'Invalid credentials in Authorization header', AuthenticationException::class];
+        yield 'bad request' => [400, 'Failed to apply chat template to messages due to error: Tool "ping" is missing function parameters.', BadRequestException::class];
+        yield 'rate limit' => [429, 'Rate limit reached, try again later', RateLimitExceededException::class];
+        yield 'server error' => [503, 'Model is overloaded', ServerException::class];
+    }
+
+    /**
+     * @param class-string<\Throwable> $exception
+     */
+    #[DataProvider('provideNonStringErrorMessages')]
+    public function testFallsBackToTheDefaultMessageOnANonStringErrorMessage(int $statusCode, string $body, string $exception, string $message)
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createResponse($body, $statusCode);
+
+        $this->expectException($exception);
+        $this->expectExceptionMessage($message);
+
+        $converter->convert(new RawHttpResult($httpResponse));
+    }
+
+    /**
+     * @return iterable<string, array{int, string, class-string<\Throwable>, string}>
+     */
+    public static function provideNonStringErrorMessages(): iterable
+    {
+        yield 'unauthorized' => [401, '{"message":["a","b"]}', AuthenticationException::class, 'Authentication failed.'];
+        yield 'bad request' => [400, '{"message":{"detail":[{"msg":"x"}]}}', BadRequestException::class, 'Bad Request'];
+        yield 'rate limit' => [429, '{"message":["a","b"]}', RateLimitExceededException::class, 'Rate limit exceeded.'];
+        yield 'server error' => [503, '{"error":{"message":{"detail":[{"msg":"x"}]}}}', ServerException::class, 'Server error (HTTP 503).'];
+    }
+
+    public function testThrowsExceedContextSizeExceptionOnATopLevelErrorCode()
+    {
+        $converter = new ResultConverter();
+        $httpResponse = $this->createResponse('{"message":"This request exceeds the model\'s maximum of 8192 tokens.","code":"context_length_exceeded"}', 400);
+
+        $this->expectException(ExceedContextSizeException::class);
+        $this->expectExceptionMessage('This request exceeds the model\'s maximum of 8192 tokens.');
 
         $converter->convert(new RawHttpResult($httpResponse));
     }
@@ -543,6 +785,39 @@ class ResultConverterTest extends TestCase
         $this->assertSame(['city' => 'Beijing'], $completed[0]->getArguments());
     }
 
+    public function testStreamingToolInputDeltasIncludeTheArgumentsOfTheStartChunk()
+    {
+        // llama.cpp sends the opening "{" in the chunk that carries the id and the name
+        $converter = new ResultConverter();
+
+        $events = [
+            ['choices' => [['index' => 0, 'delta' => ['tool_calls' => [
+                ['id' => 'call_1', 'type' => 'function', 'index' => 0, 'function' => ['name' => 'get_weather', 'arguments' => '{']],
+            ]]]]],
+            ['choices' => [['index' => 0, 'delta' => ['tool_calls' => [
+                ['index' => 0, 'function' => ['arguments' => '"city":']],
+            ]]]]],
+            ['choices' => [['index' => 0, 'delta' => ['tool_calls' => [
+                ['index' => 0, 'function' => ['arguments' => '"Paris"}']],
+            ]]]]],
+            ['choices' => [['index' => 0, 'delta' => [], 'finish_reason' => 'tool_calls']]],
+        ];
+
+        $streamResult = $converter->convert(new InMemoryRawResult([], $events, $this->httpResponseStub()), ['stream' => true]);
+
+        $chunks = [];
+        foreach ($streamResult->getContent() as $part) {
+            $chunks[] = $part;
+        }
+
+        $toolInputDeltas = array_values(array_filter($chunks, static fn ($c) => $c instanceof ToolInputDelta));
+        $this->assertSame('{"city":"Paris"}', implode('', array_map(static fn (ToolInputDelta $d) => $d->getPartialJson(), $toolInputDeltas)));
+        foreach ($toolInputDeltas as $delta) {
+            $this->assertSame('call_1', $delta->getId());
+            $this->assertSame('get_weather', $delta->getName());
+        }
+    }
+
     public function testStreamingParallelToolCallsWithProviderIndexOnSingleElementChunks()
     {
         // OpenAI-compatible streams often send one tool_calls[] entry per chunk; the real slot is
@@ -673,6 +948,26 @@ class ResultConverterTest extends TestCase
         $this->assertSame('Hi', $textDeltas[0]->getText());
     }
 
+    public function testStreamingYieldsTokenUsageWithModel()
+    {
+        $converter = new ResultConverter();
+
+        $events = [
+            ['model' => 'some-model', 'choices' => [['index' => 0, 'delta' => ['content' => 'Hi']]]],
+            ['model' => 'some-model', 'choices' => [['index' => 0, 'delta' => [], 'finish_reason' => 'stop']]],
+            ['model' => 'some-model', 'choices' => [], 'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2]],
+        ];
+
+        $streamResult = $converter->convert(new InMemoryRawResult([], $events, $this->httpResponseStub()), ['stream' => true]);
+
+        $usages = array_values(array_filter(iterator_to_array($streamResult->getContent()), static fn ($c) => $c instanceof TokenUsage));
+
+        $this->assertCount(1, $usages);
+        $this->assertSame(1, $usages[0]->getPromptTokens());
+        $this->assertSame(2, $usages[0]->getTotalTokens());
+        $this->assertSame('some-model', $usages[0]->getModel());
+    }
+
     public function testStreamingDoesNotThrowOnEmptyStream()
     {
         $converter = new ResultConverter();
@@ -770,11 +1065,114 @@ class ResultConverterTest extends TestCase
 
         $chunks = iterator_to_array($streamResult->getContent());
 
-        $this->assertCount(3, $chunks);
+        $this->assertCount(4, $chunks);
         $this->assertInstanceOf(ToolCallStart::class, $chunks[0]);
-        $this->assertInstanceOf(ToolCallComplete::class, $chunks[1]);
-        $this->assertInstanceOf(MetadataDelta::class, $chunks[2]);
-        $this->assertSame(FinishReasonCase::TOOL_CALL, $chunks[2]->getValue()->getCase());
+        $this->assertInstanceOf(ToolInputDelta::class, $chunks[1]);
+        $this->assertSame('{}', $chunks[1]->getPartialJson());
+        $this->assertInstanceOf(ToolCallComplete::class, $chunks[2]);
+        $this->assertInstanceOf(MetadataDelta::class, $chunks[3]);
+        $this->assertSame(FinishReasonCase::TOOL_CALL, $chunks[3]->getValue()->getCase());
+    }
+
+    public function testStreamingCompletesToolCallsWithStopFinishReason()
+    {
+        $converter = new ResultConverter();
+
+        $events = [
+            ['choices' => [['index' => 0, 'delta' => ['tool_calls' => [['id' => 'call_1', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":"Berlin"}']]]]]]],
+            ['choices' => [['index' => 0, 'delta' => [], 'finish_reason' => 'stop']]],
+        ];
+
+        $streamResult = $converter->convert(new InMemoryRawResult([], $events, $this->httpResponseStub()), ['stream' => true]);
+
+        $chunks = iterator_to_array($streamResult->getContent());
+
+        $this->assertCount(4, $chunks);
+        $this->assertInstanceOf(ToolCallStart::class, $chunks[0]);
+        $this->assertInstanceOf(ToolInputDelta::class, $chunks[1]);
+        $this->assertSame('{"city":"Berlin"}', $chunks[1]->getPartialJson());
+        $this->assertInstanceOf(ToolCallComplete::class, $chunks[2]);
+
+        $completed = $chunks[2]->getToolCalls();
+        $this->assertCount(1, $completed);
+        $this->assertSame('call_1', $completed[0]->getId());
+        $this->assertSame('get_weather', $completed[0]->getName());
+        $this->assertSame(['city' => 'Berlin'], $completed[0]->getArguments());
+
+        $this->assertInstanceOf(MetadataDelta::class, $chunks[3]);
+        $this->assertSame(FinishReasonCase::STOP, $chunks[3]->getValue()->getCase());
+        $this->assertSame('stop', $chunks[3]->getValue()->getRaw());
+    }
+
+    public function testStreamingCompletesToolCallsOnceWhenTheFinishReasonIsRepeated()
+    {
+        $converter = new ResultConverter();
+
+        // OpenRouter repeats the terminal choice, finish_reason included, on the trailing usage chunk.
+        $events = [
+            ['choices' => [['index' => 0, 'delta' => ['tool_calls' => [
+                ['index' => 0, 'id' => 'call_a', 'type' => 'function', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":"Paris"}']],
+            ]]]]],
+            ['choices' => [['index' => 0, 'delta' => ['tool_calls' => [
+                ['index' => 1, 'id' => 'call_b', 'type' => 'function', 'function' => ['name' => 'get_time', 'arguments' => '{"tz":"CET"}']],
+            ]]]]],
+            ['choices' => [['index' => 0, 'delta' => ['role' => 'assistant', 'content' => ''], 'finish_reason' => 'tool_calls']]],
+            [
+                'choices' => [['index' => 0, 'delta' => ['role' => 'assistant', 'content' => ''], 'finish_reason' => 'tool_calls']],
+                'usage' => ['prompt_tokens' => 10, 'completion_tokens' => 5, 'total_tokens' => 15],
+            ],
+        ];
+
+        $streamResult = $converter->convert(new InMemoryRawResult([], $events, $this->httpResponseStub()), ['stream' => true]);
+
+        $chunks = iterator_to_array($streamResult->getContent(), false);
+
+        $toolCallCompletes = array_values(array_filter($chunks, static fn ($c) => $c instanceof ToolCallComplete));
+        $this->assertCount(1, $toolCallCompletes);
+
+        $completed = $toolCallCompletes[0]->getToolCalls();
+        $this->assertCount(2, $completed);
+        $this->assertSame('call_a', $completed[0]->getId());
+        $this->assertSame(['city' => 'Paris'], $completed[0]->getArguments());
+        $this->assertSame('call_b', $completed[1]->getId());
+        $this->assertSame(['tz' => 'CET'], $completed[1]->getArguments());
+    }
+
+    #[DataProvider('provideToolCallArgumentsCutByLength')]
+    public function testStreamingThrowsMaxOutputTokensExceptionWhenLengthFinishReasonCutsAToolCall(string $arguments)
+    {
+        $converter = new ResultConverter();
+
+        $events = [
+            ['choices' => [['index' => 0, 'delta' => ['tool_calls' => [['id' => 'call_1', 'function' => ['name' => 'get_weather', 'arguments' => $arguments]]]]]]],
+            ['choices' => [['index' => 0, 'delta' => [], 'finish_reason' => 'length']]],
+        ];
+
+        $streamResult = $converter->convert(new InMemoryRawResult([], $events, $this->httpResponseStub()), ['stream' => true]);
+
+        $this->expectException(MaxOutputTokensException::class);
+        $this->expectExceptionMessage('Model truncated the response inside a tool call after reaching the output token limit.');
+
+        foreach ($streamResult->getContent() as $chunk) {
+            $this->assertNotInstanceOf(ToolCallComplete::class, $chunk);
+        }
+    }
+
+    public function testStreamingThrowsMalformedToolCallExceptionWhenArgumentsAreBrokenOnAToolCallsFinishReason()
+    {
+        $converter = new ResultConverter();
+
+        $events = [
+            ['choices' => [['index' => 0, 'delta' => ['tool_calls' => [['id' => 'call_1', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":"Ber']]]]]]],
+            ['choices' => [['index' => 0, 'delta' => [], 'finish_reason' => 'tool_calls']]],
+        ];
+
+        $streamResult = $converter->convert(new InMemoryRawResult([], $events, $this->httpResponseStub()), ['stream' => true]);
+
+        $this->expectException(MalformedToolCallException::class);
+        $this->expectExceptionMessage('Model returned malformed JSON arguments for the "get_weather" tool');
+
+        iterator_to_array($streamResult->getContent());
     }
 
     public function testStreamingEmitsFinishReasonAfterTheContentOfTheChunkThatCarriedIt()
@@ -858,6 +1256,11 @@ class ResultConverterTest extends TestCase
         $this->assertInstanceOf(FinishReason::class, $finishReason);
         $this->assertTrue($finishReason->is(FinishReasonCase::LENGTH));
         $this->assertSame('length', $finishReason->getRaw());
+    }
+
+    private function createResponse(string $body, int $statusCode): ResponseInterface
+    {
+        return (new MockHttpClient(new MockResponse($body, ['http_code' => $statusCode])))->request('POST', 'https://api.example.com/v1/chat/completions');
     }
 
     private function httpResponseStub(): object

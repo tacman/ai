@@ -18,6 +18,7 @@ use Symfony\AI\Store\Distance\DistanceCalculator;
 use Symfony\AI\Store\Distance\DistanceStrategy;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
 use Symfony\AI\Store\Query\HybridQuery;
@@ -54,6 +55,24 @@ final class StoreTest extends TestCase
 
         $result = iterator_to_array($store->query(new VectorQuery(new Vector([0.0, 0.1, 0.6]))));
         $this->assertCount(0, $result);
+    }
+
+    public function testDropKeepsTheOtherItemsOfThePool()
+    {
+        $cache = new ArrayAdapter();
+        $cache->save($cache->getItem('app_item')->set('value'));
+
+        $otherStore = new Store($cache, cacheKey: 'other_store');
+        $otherStore->add(new VectorDocument(Uuid::v4(), new Vector([0.1, 0.1, 0.5])));
+
+        $store = new Store($cache);
+        $store->add(new VectorDocument(Uuid::v4(), new Vector([0.7, -0.3, 0.0])));
+
+        $store->drop();
+
+        $this->assertFalse($cache->hasItem('_vectors'));
+        $this->assertSame('value', $cache->getItem('app_item')->get());
+        $this->assertSame(1, $otherStore->count());
     }
 
     public function testStoreCanSearchUsingCosineDistance()
@@ -100,7 +119,7 @@ final class StoreTest extends TestCase
         $this->assertSame([0.7, -0.3, 0.0], $result[4]->getVector()->getData());
     }
 
-    public function testStoreCanSearchUsingCosineDistanceWithMaxItems()
+    public function testStoreCanSearchUsingCosineDistanceWithLimit()
     {
         $store = new Store(new ArrayAdapter());
         $store->add([
@@ -110,7 +129,7 @@ final class StoreTest extends TestCase
         ]);
 
         $this->assertCount(1, iterator_to_array($store->query(new VectorQuery(new Vector([0.0, 0.1, 0.6])), [
-            'maxItems' => 1,
+            'limit' => 1,
         ])));
     }
 
@@ -180,7 +199,7 @@ final class StoreTest extends TestCase
         ]);
 
         $result = iterator_to_array($store->query(new VectorQuery(new Vector([0.0, 0.1, 0.6])), [
-            'filter' => static fn (VectorDocument $doc): bool => 'products' === $doc->getMetadata()['category'],
+            'filter' => static fn (VectorDocumentInterface $doc): bool => 'products' === $doc->getMetadata()['category'],
         ]));
 
         $this->assertCount(2, $result);
@@ -188,7 +207,7 @@ final class StoreTest extends TestCase
         $this->assertSame('products', $result[1]->getMetadata()['category']);
     }
 
-    public function testStoreCanSearchWithFilterAndMaxItems()
+    public function testStoreCanSearchWithFilterAndLimit()
     {
         $store = new Store(new ArrayAdapter());
         $store->add([
@@ -199,8 +218,8 @@ final class StoreTest extends TestCase
         ]);
 
         $result = iterator_to_array($store->query(new VectorQuery(new Vector([0.0, 0.1, 0.6])), [
-            'filter' => static fn (VectorDocument $doc): bool => 'products' === $doc->getMetadata()['category'],
-            'maxItems' => 2,
+            'filter' => static fn (VectorDocumentInterface $doc): bool => 'products' === $doc->getMetadata()['category'],
+            'limit' => 2,
         ]));
 
         $this->assertCount(2, $result);
@@ -218,7 +237,7 @@ final class StoreTest extends TestCase
         ]);
 
         $result = iterator_to_array($store->query(new VectorQuery(new Vector([0.0, 0.1, 0.6])), [
-            'filter' => static fn (VectorDocument $doc): bool => $doc->getMetadata()['price'] <= 150 && $doc->getMetadata()['stock'] > 0,
+            'filter' => static fn (VectorDocumentInterface $doc): bool => $doc->getMetadata()['price'] <= 150 && $doc->getMetadata()['stock'] > 0,
         ]));
 
         $this->assertCount(2, $result);
@@ -234,7 +253,7 @@ final class StoreTest extends TestCase
         ]);
 
         $result = iterator_to_array($store->query(new VectorQuery(new Vector([0.0, 0.1, 0.6])), [
-            'filter' => static fn (VectorDocument $doc): bool => 'S' === $doc->getMetadata()['options']['size'],
+            'filter' => static fn (VectorDocumentInterface $doc): bool => 'S' === $doc->getMetadata()['options']['size'],
         ]));
 
         $this->assertCount(2, $result);
@@ -253,7 +272,7 @@ final class StoreTest extends TestCase
 
         $allowedBrands = ['Nike', 'Adidas', 'Puma'];
         $result = iterator_to_array($store->query(new VectorQuery(new Vector([0.0, 0.1, 0.6])), [
-            'filter' => static fn (VectorDocument $doc): bool => \in_array($doc->getMetadata()['brand'] ?? '', $allowedBrands, true),
+            'filter' => static fn (VectorDocumentInterface $doc): bool => \in_array($doc->getMetadata()['brand'] ?? '', $allowedBrands, true),
         ]));
 
         $this->assertCount(2, $result);
@@ -282,7 +301,7 @@ final class StoreTest extends TestCase
         $result = iterator_to_array($store->query(new VectorQuery(new Vector([0.0, 0.1, 0.6]))));
         $this->assertCount(2, $result);
 
-        $remainingIds = array_map(static fn (VectorDocument $doc) => $doc->getId(), $result);
+        $remainingIds = array_map(static fn (VectorDocumentInterface $doc) => $doc->getId(), $result);
         $this->assertNotContains($id2->toRfc4122(), $remainingIds);
         $this->assertContains($id1->toRfc4122(), $remainingIds);
         $this->assertContains($id3->toRfc4122(), $remainingIds);
@@ -313,7 +332,7 @@ final class StoreTest extends TestCase
         $result = iterator_to_array($store->query(new VectorQuery(new Vector([0.0, 0.1, 0.6]))));
         $this->assertCount(2, $result);
 
-        $remainingIds = array_map(static fn (VectorDocument $doc) => $doc->getId(), $result);
+        $remainingIds = array_map(static fn (VectorDocumentInterface $doc) => $doc->getId(), $result);
         $this->assertNotContains($id2->toRfc4122(), $remainingIds);
         $this->assertNotContains($id4->toRfc4122(), $remainingIds);
         $this->assertContains($id1->toRfc4122(), $remainingIds);
@@ -434,7 +453,7 @@ final class StoreTest extends TestCase
         $this->assertStringContainsString('quick brown', $result[0]->getMetadata()->getText());
     }
 
-    public function testStoreCanSearchUsingTextQueryWithMaxItems()
+    public function testStoreCanSearchUsingTextQueryWithLimit()
     {
         $store = new Store(new ArrayAdapter());
         $store->add([
@@ -443,7 +462,7 @@ final class StoreTest extends TestCase
             new VectorDocument(Uuid::v4(), new Vector([0.3, 0.7, 0.1]), new Metadata(['_text' => 'Yet another test entry'])),
         ]);
 
-        $result = iterator_to_array($store->query(new TextQuery('test'), ['maxItems' => 2]));
+        $result = iterator_to_array($store->query(new TextQuery('test'), ['limit' => 2]));
 
         $this->assertCount(2, $result);
     }
@@ -468,7 +487,7 @@ final class StoreTest extends TestCase
         $this->assertGreaterThanOrEqual(2, \count($result));
 
         // Check that space-related documents are in results
-        $texts = array_map(static fn (VectorDocument $doc) => $doc->getMetadata()->getText(), $result);
+        $texts = array_map(static fn (VectorDocumentInterface $doc) => $doc->getMetadata()->getText(), $result);
         $this->assertContains('deep space mission', $texts);
     }
 
@@ -529,5 +548,20 @@ final class StoreTest extends TestCase
     {
         $store = new Store(new ArrayAdapter());
         $this->assertTrue($store->supports(HybridQuery::class));
+    }
+
+    public function testCountReturnsDocumentCount()
+    {
+        $store = new Store(new ArrayAdapter());
+
+        $this->assertSame(0, $store->count());
+
+        $store->add([
+            new VectorDocument(Uuid::v4(), new Vector([0.1, 0.1, 0.5])),
+            new VectorDocument(Uuid::v4(), new Vector([0.7, -0.3, 0.0])),
+            new VectorDocument(Uuid::v4(), new Vector([0.3, 0.7, 0.1])),
+        ]);
+
+        $this->assertSame(3, $store->count());
     }
 }

@@ -38,6 +38,7 @@ final class TokenUsageExtractorTest extends TestCase
     {
         $extractor = new TokenUsageExtractor();
         $result = new InMemoryRawResult([
+            'model' => 'mistral-large-latest',
             'usage' => [
                 'prompt_tokens' => 10,
                 'completion_tokens' => 20,
@@ -48,12 +49,13 @@ final class TokenUsageExtractorTest extends TestCase
         $tokenUsage = $extractor->extract($result);
 
         $this->assertInstanceOf(TokenUsage::class, $tokenUsage);
-        $this->assertSame(1000, $tokenUsage->getRemainingTokensMinute());
-        $this->assertSame(1000000, $tokenUsage->getRemainingTokensMonth());
+        $this->assertSame(970, $tokenUsage->getRemainingTokensMinute());
+        $this->assertSame(999970, $tokenUsage->getRemainingTokensMonth());
         $this->assertSame(10, $tokenUsage->getPromptTokens());
         $this->assertSame(20, $tokenUsage->getCompletionTokens());
         $this->assertSame(30, $tokenUsage->getTotalTokens());
         $this->assertNull($tokenUsage->getCachedTokens());
+        $this->assertSame('mistral-large-latest', $tokenUsage->getModel());
     }
 
     public function testItExtractsCachedTokens()
@@ -75,6 +77,7 @@ final class TokenUsageExtractorTest extends TestCase
         $this->assertInstanceOf(TokenUsage::class, $tokenUsage);
         $this->assertSame(128, $tokenUsage->getPromptTokens());
         $this->assertSame(64, $tokenUsage->getCachedTokens());
+        $this->assertNull($tokenUsage->getModel());
     }
 
     public function testItHandlesMissingUsageFields()
@@ -90,8 +93,8 @@ final class TokenUsageExtractorTest extends TestCase
         $tokenUsage = $extractor->extract($result);
 
         $this->assertInstanceOf(TokenUsage::class, $tokenUsage);
-        $this->assertSame(1000, $tokenUsage->getRemainingTokensMinute());
-        $this->assertSame(1000000, $tokenUsage->getRemainingTokensMonth());
+        $this->assertSame(970, $tokenUsage->getRemainingTokensMinute());
+        $this->assertSame(999970, $tokenUsage->getRemainingTokensMonth());
         $this->assertSame(10, $tokenUsage->getPromptTokens());
         $this->assertNull($tokenUsage->getCompletionTokens());
         $this->assertNull($tokenUsage->getTotalTokens());
@@ -102,7 +105,9 @@ final class TokenUsageExtractorTest extends TestCase
         $response = $this->createStub(ResponseInterface::class);
         $response->method('getHeaders')->willReturn([
             'x-ratelimit-limit-tokens-minute' => ['1000'],
+            'x-ratelimit-remaining-tokens-minute' => ['970'],
             'x-ratelimit-limit-tokens-month' => ['1000000'],
+            'x-ratelimit-remaining-tokens-month' => ['999970'],
         ]);
 
         return $response;

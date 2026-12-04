@@ -19,6 +19,7 @@ use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Vector\Vector;
 use Symfony\AI\Store\Document\Metadata;
 use Symfony\AI\Store\Document\VectorDocument;
+use Symfony\AI\Store\Document\VectorDocumentInterface;
 use Symfony\AI\Store\Exception\InvalidArgumentException;
 use Symfony\AI\Store\Exception\UnsupportedQueryTypeException;
 use Symfony\AI\Store\ManagedStoreInterface;
@@ -52,11 +53,14 @@ use Symfony\AI\Store\StoreInterface;
 final class Store implements ManagedStoreInterface, StoreInterface
 {
     /**
-     * @param string $databaseName    The name of the database
-     * @param string $collectionName  The name of the collection
-     * @param string $indexName       The name of the Atlas Search index
-     * @param string $vectorFieldName The name of the field int the index that contains the vector
-     * @param bool   $bulkWrite       Use bulk write operations
+     * @param string       $databaseName    The name of the database
+     * @param string       $collectionName  The name of the collection
+     * @param string       $indexName       The name of the Atlas Search index
+     * @param string       $vectorFieldName The name of the field int the index that contains the vector
+     * @param bool         $bulkWrite       Use bulk write operations
+     * @param int          $dimensions      The number of dimensions of the vectors, used by setup()
+     * @param Metric       $metric          The metric of the vector index, used by setup()
+     * @param array<mixed> $indexFields     Extra fields of the vector index, like filter fields, used by setup()
      */
     public function __construct(
         private readonly Client $client,
@@ -66,17 +70,23 @@ final class Store implements ManagedStoreInterface, StoreInterface
         private readonly string $vectorFieldName = 'vector',
         private readonly bool $bulkWrite = false,
         private readonly LoggerInterface $logger = new NullLogger(),
-        private readonly int $embeddingsDimension = 1536,
+        private readonly int $dimensions = 1536,
+        private readonly Metric $metric = Metric::Euclidean,
+        private readonly array $indexFields = [],
     ) {
     }
 
-    /**
-     * @param array{fields?: array<mixed>} $options
-     */
     public function setup(array $options = []): void
     {
-        if ([] !== $options && !\array_key_exists('fields', $options)) {
-            throw new InvalidArgumentException('The only supported option is "fields".');
+        if ([] !== $options) {
+            throw new InvalidArgumentException('No supported options.');
+        }
+
+        // Atlas rejects an index definition that indexes the same path twice
+        foreach ($this->indexFields as $field) {
+            if (\is_array($field) && ($field['path'] ?? null) === $this->vectorFieldName) {
+                throw new InvalidArgumentException(\sprintf('The index fields cannot define the vector field "%s", use the "dimensions" and "metric" arguments of the store instead.', $this->vectorFieldName));
+            }
         }
 
         try {
@@ -90,12 +100,12 @@ final class Store implements ManagedStoreInterface, StoreInterface
                 [
                     'fields' => array_merge([
                         [
-                            'numDimensions' => $this->embeddingsDimension,
+                            'numDimensions' => $this->dimensions,
                             'path' => $this->vectorFieldName,
-                            'similarity' => 'euclidean',
+                            'similarity' => $this->metric->value,
                             'type' => 'vector',
                         ],
-                    ], $options['fields'] ?? []),
+                    ], $this->indexFields),
                 ],
                 [
                     'name' => $this->indexName,
@@ -112,9 +122,14 @@ final class Store implements ManagedStoreInterface, StoreInterface
         $this->getCollection()->drop();
     }
 
-    public function add(VectorDocument|array $documents): void
+    public function count(): int
     {
-        if ($documents instanceof VectorDocument) {
+        return $this->getCollection()->countDocuments();
+    }
+
+    public function add(VectorDocumentInterface|array $documents): void
+    {
+        if ($documents instanceof VectorDocumentInterface) {
             $documents = [$documents];
         }
 
@@ -204,14 +219,16 @@ final class Store implements ManagedStoreInterface, StoreInterface
             unset($options['minScore']);
         }
 
+        $limit = $options['limit'] ?? 5;
+
         $pipeline = [
             [
                 '$vectorSearch' => array_merge([
                     'index' => $this->indexName,
                     'path' => $this->vectorFieldName,
                     'queryVector' => $vector->getData(),
-                    'numCandidates' => 200,
-                    'limit' => 5,
+                    'numCandidates' => max($limit * 2, 200),
+                    'limit' => $limit,
                 ], $options),
             ],
             [

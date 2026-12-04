@@ -17,7 +17,10 @@ use Symfony\AI\Agent\AgentInterface;
 use Symfony\AI\Agent\Exception\ExceptionInterface;
 use Symfony\AI\Agent\Exception\InvalidArgumentException;
 use Symfony\AI\Agent\Exception\RuntimeException;
+use Symfony\AI\Agent\Execution\Cancellation;
 use Symfony\AI\Agent\Execution\Execution;
+use Symfony\AI\Agent\Execution\ExecutionInterface;
+use Symfony\AI\Agent\Execution\Update\Progress;
 use Symfony\AI\Agent\Execution\Update\Result as ResultUpdate;
 use Symfony\AI\Agent\InputNormalizer;
 use Symfony\AI\Agent\MultiAgent\Handoff\Decision;
@@ -65,9 +68,11 @@ final class MultiAgent implements AgentInterface
     /**
      * @throws ExceptionInterface When the agent encounters an error during orchestration or handoffs
      */
-    public function call(string|MessageBag|UserMessage $input, array $options = []): Execution
+    public function call(string|MessageBag|UserMessage $input, array $options = []): ExecutionInterface
     {
-        return new Execution(function () use ($input, $options): \Generator {
+        $cancellation = new Cancellation();
+
+        return new Execution(function () use ($input, $options, $cancellation): \Generator {
             $messages = InputNormalizer::toMessageBag($input);
             $userMessages = $messages->withoutSystemMessage();
 
@@ -85,14 +90,25 @@ final class MultiAgent implements AgentInterface
 
             $agentSelectionPrompt = $this->buildAgentSelectionPrompt($userText);
 
-            $decision = $this->orchestrator->call(new MessageBag(Message::ofUser($agentSelectionPrompt)), array_merge($options, [
-                'response_format' => Decision::class,
-            ]))->getContent();
+            // the selection round is internal machinery: its deltas spell out the Decision, not the answer
+            $selection = yield from $this->delegate(
+                $this->orchestrator,
+                new MessageBag(Message::ofUser($agentSelectionPrompt)),
+                array_merge($options, ['response_format' => Decision::class]),
+                $cancellation,
+                false,
+            );
+
+            if (null === $selection) {
+                return;
+            }
+
+            $decision = $selection->getResult()->getContent();
 
             if (!$decision instanceof Decision) {
                 $this->logger->debug('MultiAgent: Failed to get decision, falling back to orchestrator');
 
-                yield new ResultUpdate($this->orchestrator->call($messages, $options)->getResult());
+                yield from $this->answerWith($this->orchestrator, $messages, $messages, $options, $cancellation);
 
                 return;
             }
@@ -105,7 +121,9 @@ final class MultiAgent implements AgentInterface
             if (!$decision->hasAgent()) {
                 $this->logger->debug('MultiAgent: Using fallback agent', ['reason' => 'no_agent_selected']);
 
-                yield new ResultUpdate($this->fallback->call($messages, $options)->getResult());
+                yield new Progress(Progress::STAGE_HANDOFF, \sprintf('Routing to fallback agent "%s".', $this->fallback->getName()), $decision);
+
+                yield from $this->answerWith($this->fallback, $messages, $messages, $options, $cancellation);
 
                 return;
             }
@@ -125,16 +143,87 @@ final class MultiAgent implements AgentInterface
                     'reason' => 'agent_not_found',
                 ]);
 
-                yield new ResultUpdate($this->fallback->call($messages, $options)->getResult());
+                yield new Progress(Progress::STAGE_HANDOFF, \sprintf('Routing to fallback agent "%s".', $this->fallback->getName()), $decision);
+
+                yield from $this->answerWith($this->fallback, $messages, $messages, $options, $cancellation);
 
                 return;
             }
 
             $this->logger->debug('MultiAgent: Delegating to agent', ['agent_name' => $decision->getAgentName()]);
 
+            yield new Progress(Progress::STAGE_HANDOFF, \sprintf('Routing to agent "%s".', $targetAgent->getName()), $decision);
+
             // Call the selected agent with the original user question
-            yield new ResultUpdate($targetAgent->call(new MessageBag($userMessage), $options)->getResult());
+            yield from $this->answerWith($targetAgent, new MessageBag($userMessage), $messages, $options, $cancellation);
+        }, cancellation: $cancellation);
+    }
+
+    /**
+     * Runs a delegated agent and yields its result, unless the execution was canceled.
+     *
+     * @param array<string, mixed> $options
+     *
+     * @return \Generator<int, Progress|ResultUpdate, mixed, void>
+     */
+    private function answerWith(AgentInterface $agent, MessageBag $messages, MessageBag $input, array $options, Cancellation $cancellation): \Generator
+    {
+        $update = yield from $this->delegate($agent, $messages, $options, $cancellation);
+
+        if (null === $update) {
+            return;
+        }
+
+        yield new ResultUpdate($update->getResult(), static function () use ($update, $messages, $input): ?MessageBag {
+            $agentMessages = $update->getMessages();
+            if (null === $agentMessages) {
+                return null;
+            }
+
+            // the agent may have been called with a part of the input only
+            return $input->merge(new MessageBag(...\array_slice($agentMessages->getMessages(), \count($messages))));
         });
+    }
+
+    /**
+     * Runs a delegated agent, forwarding its progress into this execution and returning the result it produced.
+     *
+     * @param array<string, mixed> $options
+     * @param bool                 $forwardDeltas whether the delegated deltas are part of this agent's answer
+     *
+     * @return \Generator<int, Progress, mixed, ResultUpdate|null> the result, or null when the execution was canceled
+     */
+    private function delegate(AgentInterface $agent, MessageBag $messages, array $options, Cancellation $cancellation, bool $forwardDeltas = true): \Generator
+    {
+        $result = null;
+
+        foreach ($cancellation->forward($agent->call($messages, $options)) as $update) {
+            if ($update instanceof ResultUpdate) {
+                $result = $update;
+
+                continue;
+            }
+
+            if (!$update instanceof Progress) {
+                continue;
+            }
+
+            if (!$forwardDeltas && Progress::STAGE_DELTA === $update->getStage()) {
+                continue;
+            }
+
+            yield $update;
+        }
+
+        if ($cancellation->isRequested()) {
+            return null;
+        }
+
+        if (!$result instanceof ResultUpdate) {
+            throw new RuntimeException(\sprintf('The agent "%s" finished without producing a result.', $agent->getName()));
+        }
+
+        return $result;
     }
 
     private function buildAgentSelectionPrompt(string $userQuestion): string

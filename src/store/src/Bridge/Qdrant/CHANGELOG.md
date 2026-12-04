@@ -1,6 +1,16 @@
 CHANGELOG
 =========
 
+1.0
+---
+
+ * [BC BREAK] Rename the `embeddingsDimension` and `embeddingsDistance` arguments of `Store` and `StoreFactory` to `dimensions` and `metric`
+
+0.14
+----
+
+ * Add `count` method
+
 0.11
 ----
 

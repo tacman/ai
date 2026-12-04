@@ -1,0 +1,8 @@
+The page explains how to install and start with Symfony. Key points:
+
+- Requirements: PHP 8.4+ with common extensions (ctype, iconv, PCRE, Session, SimpleXML, Tokenizer) and Composer. Installing the optional Symfony CLI is recommended—it provides tools (e.g., symfony check:requirements).
+- Creating projects: use symfony new (with --webapp for full web stack) or composer create-project; you can pick specific, LTS, or next versions. A --demo option creates the Symfony Demo app for learning.
+- Existing projects: clone the repo, run composer install, adjust .env, and use php bin/console about to inspect the project.
+- Running apps: in production use Nginx/Apache; for development use the Symfony local server (symfony server:start / symfony serve -d), with commands to open the app automatically.
+- Packages: use Composer and Symfony Flex (recipes, packs) to automate setup. Check dependencies with symfony check:security (or composer audit in CI).
+- Links to Docker integration, web server configuration, permissions, upgrades, and more are provided.

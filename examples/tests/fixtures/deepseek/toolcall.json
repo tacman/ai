@@ -1,0 +1,124 @@
+{
+    "interactions": [
+        {
+            "request": {
+                "method": "POST",
+                "url": "https://api.deepseek.com/chat/completions",
+                "signature": "5c91509170048f585ae3bdabc9d5ed1f",
+                "signature_v2": "1daf3063af788b16a8e0d7b425d5ffed",
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                },
+                "body": "{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"clock\",\"description\":\"Provides the current date and time.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}],\"messages\":[{\"role\":\"user\",\"content\":\"How many days until next Christmas?\"}],\"model\":\"deepseek-chat\"}"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "server": [
+                        "elb"
+                    ],
+                    "content-encoding": [
+                        "gzip"
+                    ],
+                    "vary": [
+                        "origin, access-control-request-method, access-control-request-headers"
+                    ],
+                    "access-control-allow-credentials": [
+                        "true"
+                    ],
+                    "x-ds-trace-id": [
+                        "b2b3603b03fb85590896cbd6bec06284"
+                    ],
+                    "strict-transport-security": [
+                        "max-age=31536000; includeSubDomains; preload"
+                    ],
+                    "x-content-type-options": [
+                        "nosniff"
+                    ],
+                    "x-cache": [
+                        "Miss from cloudfront"
+                    ],
+                    "via": [
+                        "1.1 ee13f760742dff149869edf4eaefde7e.cloudfront.net (CloudFront)"
+                    ],
+                    "x-amz-cf-pop": [
+                        "TXL52-P3"
+                    ],
+                    "x-amz-cf-id": [
+                        "a5_l86u7Hjlp790nVH8Pw0sMS11f-ssKdU19_rnn6txk8FeYacWmHQ=="
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\"id\":\"7dccbbd1-75bd-4f6a-b87c-c5cef2129206\",\"object\":\"chat.completion\",\"created\":1789333146,\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"I'll check the current date and calculate that for you.\",\"tool_calls\":[{\"index\":0,\"id\":\"call_00_xsnJgJn1AbO2NiNVOxSc7255\",\"type\":\"function\",\"function\":{\"name\":\"clock\",\"arguments\":\"{}\"}}]},\"logprobs\":null,\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":246,\"completion_tokens\":31,\"total_tokens\":277,\"prompt_tokens_details\":{\"cached_tokens\":0},\"prompt_cache_hit_tokens\":0,\"prompt_cache_miss_tokens\":246},\"system_fingerprint\":\"aeb56401ca74e127821c4f9126dcb669\"}"
+            }
+        },
+        {
+            "request": {
+                "method": "POST",
+                "url": "https://api.deepseek.com/chat/completions",
+                "signature": "8369943e74758faf6e177d13c4de6339",
+                "signature_v2": "d76acf2b87b074ae9855babebffc1e69",
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                },
+                "body": "{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"clock\",\"description\":\"Provides the current date and time.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}],\"messages\":[{\"role\":\"user\",\"content\":\"How many days until next Christmas?\"},{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call_00_xsnJgJn1AbO2NiNVOxSc7255\",\"type\":\"function\",\"function\":{\"name\":\"clock\",\"arguments\":\"{}\"}}]},{\"role\":\"tool\",\"content\":\"Current date is 2026-09-13 (YYYY-MM-DD) and the time is 20:59:06 (HH:MM:SS).\",\"tool_call_id\":\"call_00_xsnJgJn1AbO2NiNVOxSc7255\"}],\"model\":\"deepseek-chat\"}"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "server": [
+                        "elb"
+                    ],
+                    "content-encoding": [
+                        "gzip"
+                    ],
+                    "vary": [
+                        "origin, access-control-request-method, access-control-request-headers"
+                    ],
+                    "access-control-allow-credentials": [
+                        "true"
+                    ],
+                    "x-ds-trace-id": [
+                        "18a5ecea2f911a3686302db1932cf1e6"
+                    ],
+                    "strict-transport-security": [
+                        "max-age=31536000; includeSubDomains; preload"
+                    ],
+                    "x-content-type-options": [
+                        "nosniff"
+                    ],
+                    "x-cache": [
+                        "Miss from cloudfront"
+                    ],
+                    "via": [
+                        "1.1 ee13f760742dff149869edf4eaefde7e.cloudfront.net (CloudFront)"
+                    ],
+                    "x-amz-cf-pop": [
+                        "TXL52-P3"
+                    ],
+                    "x-amz-cf-id": [
+                        "ooXPAbJFLl7afIe_TnHJqvSs_XWdkfIhiC5jcwxsIM0_h8QcYLRCcw=="
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\"id\":\"0376aadb-0ce8-4d54-9300-083633ef1d6f\",\"object\":\"chat.completion\",\"created\":1789333147,\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Christmas 2026 falls on December 25, 2026. From today (September 13, 2026), that's **103 days**.\\n\\nHere's the breakdown:\\n- September: 17 days remaining\\n- October: 31 days\\n- November: 30 days\\n- December: 25 days\\n\\n17 + 31 + 30 + 25 = **103 days** until Christmas. 🎄\"},\"logprobs\":null,\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":311,\"completion_tokens\":86,\"total_tokens\":397,\"prompt_tokens_details\":{\"cached_tokens\":128},\"prompt_cache_hit_tokens\":128,\"prompt_cache_miss_tokens\":183},\"system_fingerprint\":\"aeb56401ca74e127821c4f9126dcb669\"}"
+            }
+        }
+    ]
+}

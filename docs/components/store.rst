@@ -29,7 +29,7 @@ pipeline: filter → transform → vectorize → store.
 
 There are three indexer implementations to choose from:
 
-**DocumentIndexer** accepts documents directly (as :class:`Symfony\\AI\\Store\\Document\\EmbeddableDocumentInterface` instances)::
+**DocumentIndexer** accepts documents directly (as :class:`Symfony\\AI\\Store\\Document\\DocumentInterface` instances)::
 
     use Symfony\AI\Store\Document\TextDocument;
     use Symfony\AI\Store\Document\Vectorizer;
@@ -86,15 +86,51 @@ The retriever accepts optional parameters to customize the retrieval:
 
 * ``$options``: An array of options to pass to the underlying store query (e.g., limit, filters)
 
+All stores read the ``limit`` option, which sets the maximum number of returned documents::
+
+    $documents = $retriever->retrieve('What is the capital of France?', ['limit' => 5]);
+
+Reranking
+~~~~~~~~~
+
+The :class:`Symfony\\AI\\Store\\EventListener\\RerankerListener` sorts the retrieved documents again with a
+cross-encoder model and keeps the ``limit`` best ones. Without a ``limit`` option, it keeps the number given
+to its ``limit`` argument.
+
+The reranker gives better results when it can choose from more documents than it keeps. Set the
+``overFetchFactor`` argument and register the listener on both events. Then the store returns ``limit``
+times ``overFetchFactor`` documents, and the reranker keeps the ``limit`` best ones::
+
+    use Symfony\AI\Store\Event\PostQueryEvent;
+    use Symfony\AI\Store\Event\PreQueryEvent;
+    use Symfony\AI\Store\EventListener\RerankerListener;
+
+    $rerankerListener = new RerankerListener($reranker, limit: 5, overFetchFactor: 4);
+    $dispatcher->addListener(PreQueryEvent::class, $rerankerListener);
+    $dispatcher->addListener(PostQueryEvent::class, $rerankerListener);
+
+    $retriever = new Retriever($store, $vectorizer, $dispatcher);
+
+    // the store returns 20 documents, the reranker keeps the 5 best ones
+    $documents = $retriever->retrieve('What is the capital of France?', ['limit' => 5]);
+
+.. note::
+
+    When the listener is only registered on ``PostQueryEvent``, the ``overFetchFactor`` has no effect.
+    The over-fetched ``limit`` must stay within the limits of the store, for example 50 for Cloudflare
+    Vectorize or 250 for Typesense.
+
 Example Usage
 ~~~~~~~~~~~~~
 
 * `Basic Retriever Example`_
+* `Hybrid Retrieval with Reranking Example`_
 
 Similarity Search Examples
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 * `Similarity Search with Cloudflare (RAG)`_
+* `Similarity Search with Doctrine (RAG)`_
 * `Similarity Search with Manticore Search (RAG)`_
 * `Similarity Search with MariaDB (RAG)`_
 * `Similarity Search with Meilisearch (RAG)`_
@@ -122,28 +158,30 @@ Similarity Search Examples
 Supported Stores
 ----------------
 
+See :doc:`store/bridges` for installation and configuration details for all supported bridges:
+
 * `Azure AI Search`_
-* `Chroma`_ (requires ``codewithkyrian/chromadb-php`` as additional dependency)
+* `ChromaDB`_ (requires ``codewithkyrian/chromadb-php``)
 * `ClickHouse`_
-* `Cloudflare`_
+* `Cloudflare Vectorize`_
+* `Doctrine`_ (requires ``doctrine/orm``)
 * `Elasticsearch`_
-* `InMemory`_
-* `Manticore Search`_
-* `MariaDB`_ (requires ``ext-pdo``)
+* InMemory & Symfony Cache (for development and testing)
+* `ManticoreSearch`_
+* `MariaDB`_ (requires ``ext-pdo``, MariaDB 11.7+)
 * `Meilisearch`_
 * `Milvus`_
-* `MongoDB Atlas`_ (requires ``mongodb/mongodb`` as additional dependency)
+* `MongoDB Atlas`_ (requires ``mongodb/mongodb``)
 * `Neo4j`_
 * `OpenSearch`_
-* `Pinecone`_ (requires ``probots-io/pinecone-php`` as additional dependency)
-* `Postgres`_ (requires ``ext-pdo``)
+* `Pinecone`_
+* `Postgres`_ with pgvector (requires ``ext-pdo``)
 * `Qdrant`_
-* `Redis`_
+* `Redis Stack`_ (requires ``ext-redis``)
 * `S3 Vectors`_
 * `SQLite`_ (requires ``ext-pdo_sqlite``)
-* `Supabase`_ (requires manual database setup)
+* `Supabase`_
 * `SurrealDB`_
-* `Symfony Cache`_ (requires ``symfony/cache`` as additional dependency)
 * `Typesense`_
 * `Vektor`_
 * `Weaviate`_
@@ -204,6 +242,54 @@ that defines the method to load a document from a source. This leads to a loader
         }
     }
 
+Document Transformer
+--------------------
+
+Transformers change documents after loading and before vectorizing, for example to split them into smaller
+chunks. Pass them to the :class:`Symfony\\AI\\Store\\Indexer\\DocumentProcessor`, which runs them in the given order.
+The transformers of the Store component live in the ``Symfony\AI\Store\Document\Transformer`` namespace.
+
+Splitting Documents by Section
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The :class:`Symfony\\AI\\Store\\Document\\Transformer\\TextSplitTransformer` cuts a document into chunks of a
+fixed size, so a chunk can start in the middle of one section and end in the next one. To keep sections apart,
+run the :class:`Symfony\\AI\\Store\\Document\\Transformer\\RegexSplitTransformer` first. It splits the content
+on each match of a regular expression, for example on Markdown headings::
+
+    use Symfony\AI\Store\Document\Transformer\RegexSplitTransformer;
+    use Symfony\AI\Store\Document\Transformer\TextSplitTransformer;
+    use Symfony\AI\Store\Indexer\DocumentProcessor;
+
+    $processor = new DocumentProcessor($vectorizer, $store, transformers: [
+        // starts a new section at each Markdown heading
+        new RegexSplitTransformer('/^#{1,6}[ \t]+.+$/m'),
+        // splits sections longer than 1000 characters
+        new TextSplitTransformer(chunkSize: 1000, overlap: 200),
+    ]);
+
+Each section becomes its own document. Its metadata holds the ID of the original document in ``_parent_id``
+and the section text in ``_text``. If the matched text is a Markdown heading, the metadata also holds the
+heading text without the ``#`` markers in ``_title`` and the heading level in ``_depth``. Content before the
+first match becomes its own section. A section without a heading of its own keeps the ``_title`` and ``_depth``
+of the original document.
+
+If the ``TextSplitTransformer`` splits a long section into chunks, the ``_parent_id`` of these chunks holds the ID
+of the section. The section itself is not stored, so this ID doesn't point to a document in the store.
+
+By default, each section keeps the matched text at its start. Pass ``keepDelimiter: false`` to remove it.
+To use both transformers as one, wrap them in a
+:class:`Symfony\\AI\\Store\\Document\\Transformer\\ChainTransformer`.
+
+.. note::
+
+    The ``strip_formatting`` option of the :class:`Symfony\\AI\\Store\\Document\\Loader\\MarkdownLoader`
+    removes the ``#`` markers of all headings, so a pattern for Markdown headings finds nothing to split on. Don't use
+    this option if you split the content on headings.
+
+    The heading pattern above also matches ``#`` lines inside fenced code blocks, for example a comment in a
+    shell script. Such a line starts a new section and becomes its title.
+
 Commands
 --------
 
@@ -236,17 +322,18 @@ Implementing a Bridge
 ---------------------
 
 The main extension points of the Store component is the :class:`Symfony\\AI\\Store\\StoreInterface`, that defines the methods
-for adding, removing and querying vectorized documents in the store.
+for adding, removing, querying and counting vectorized documents in the store. It extends ``\Countable``, so a store
+reports the number of documents it holds and can be handed to ``count()`` directly.
 
 This leads to a store implementing the following methods::
 
-    use Symfony\AI\Store\Document\VectorDocument;
+    use Symfony\AI\Store\Document\VectorDocumentInterface;
     use Symfony\AI\Store\Query\QueryInterface;
     use Symfony\AI\Store\StoreInterface;
 
     class MyStore implements StoreInterface
     {
-        public function add(VectorDocument|array $documents): void
+        public function add(VectorDocumentInterface|array $documents): void
         {
             // Implementation to add a document to the store
         }
@@ -271,6 +358,12 @@ This leads to a store implementing the following methods::
         {
             // Return true if the given query class is supported
             return false;
+        }
+
+        public function count(): int
+        {
+            // Implementation to count the documents in the store
+            return 0;
         }
     }
 
@@ -329,9 +422,48 @@ can be changed with the ``batch_size`` option::
 The only exception is Vektor, which supports neither removing documents in bulk nor listing them.
 Its index is the storage directory itself, which is simply recreated.
 
+Counting documents
+------------------
+
+To know how many documents a store holds, use :method:`Symfony\\AI\\Store\\StoreInterface::count`::
+
+    $total = $store->count();
+
+Since ``StoreInterface`` extends ``\Countable``, the store can be passed to ``count()`` as well, which
+also makes ``assertCount()`` work on a store in tests::
+
+    $total = count($store);
+
+    $this->assertCount(3, $store);
+
+Every store supports this operation and uses the native counting mechanism of its backend - for example
+``SELECT COUNT(*)`` for the SQL-based stores, ``_count`` for Elasticsearch and OpenSearch, an aggregation
+for Weaviate, or the exact count endpoint for Qdrant, which is asked instead of the estimated point count
+reported by the collection info.
+
+Three stores have to read all their entries to count them, because their backend offers no count operation:
+Symfony Cache, S3 Vectors and Vektor.
+
+Keep in mind that the number is as fresh as the backend makes it. Stores whose backend indexes documents
+asynchronously - Elasticsearch, OpenSearch, Meilisearch and Pinecone among them - can report a count that
+does not include documents added moments ago::
+
+    $store->add($documents);
+
+    // may still be 0 until the backend has indexed the documents
+    $store->count();
+
+.. toctree::
+    :maxdepth: 1
+    :hidden:
+
+    store/bridges
+
 .. _`Retrieval Augmented Generation`: https://en.wikipedia.org/wiki/Retrieval-augmented_generation
 .. _`Basic Retriever Example`: https://github.com/symfony/ai/blob/main/examples/retriever/basic.php
+.. _`Hybrid Retrieval with Reranking Example`: https://github.com/symfony/ai/blob/main/examples/retriever/hybrid-rrf-reranking.php
 .. _`Similarity Search with Cloudflare (RAG)`: https://github.com/symfony/ai/blob/main/examples/rag/cloudflare.php
+.. _`Similarity Search with Doctrine (RAG)`: https://github.com/symfony/ai/blob/main/examples/rag/doctrine-orm.php
 .. _`Similarity Search with Manticore Search (RAG)`: https://github.com/symfony/ai/blob/main/examples/rag/manticore.php
 .. _`Similarity Search with MariaDB (RAG)`: https://github.com/symfony/ai/blob/main/examples/rag/mariadb-gemini.php
 .. _`Similarity Search with Meilisearch (RAG)`: https://github.com/symfony/ai/blob/main/examples/rag/meilisearch.php
@@ -350,28 +482,27 @@ Its index is the storage directory itself, which is simply recreated.
 .. _`Similarity Search with Vektor (RAG)`: https://github.com/symfony/ai/blob/main/examples/rag/vektor.php
 .. _`Similarity Search with Weaviate (RAG)`: https://github.com/symfony/ai/blob/main/examples/rag/weaviate.php
 .. _`Azure AI Search`: https://azure.microsoft.com/products/ai-services/ai-search
-.. _`Chroma`: https://www.trychroma.com/
+.. _`ChromaDB`: https://www.trychroma.com/
 .. _`ClickHouse`: https://clickhouse.com/
-.. _`Cloudflare`: https://developers.cloudflare.com/vectorize/
+.. _`Cloudflare Vectorize`: https://developers.cloudflare.com/vectorize/
+.. _`Doctrine`: https://www.doctrine-project.org/projects/orm.html
 .. _`Elasticsearch`: https://www.elastic.co/elasticsearch
-.. _`Manticore Search`: https://manticoresearch.com/
+.. _`ManticoreSearch`: https://manticoresearch.com/
 .. _`MariaDB`: https://mariadb.org/projects/mariadb-vector/
-.. _`Pinecone`: https://www.pinecone.io/
-.. _`Postgres`: https://www.postgresql.org/about/news/pgvector-070-released-2852/
 .. _`Meilisearch`: https://www.meilisearch.com/
 .. _`Milvus`: https://milvus.io/
 .. _`MongoDB Atlas`: https://www.mongodb.com/atlas
-.. _`SurrealDB`: https://surrealdb.com/
-.. _`InMemory`: https://www.php.net/manual/en/language.types.array.php
-.. _`Qdrant`: https://qdrant.tech/
-.. _`Redis`: https://redis.io/
-.. _`S3 Vectors`: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors.html
 .. _`Neo4j`: https://neo4j.com/
 .. _`OpenSearch`: https://opensearch.org/
-.. _`Typesense`: https://typesense.org/
-.. _`Symfony Cache`: https://symfony.com/doc/current/components/cache.html
-.. _`Vektor`: https://github.com/centamiv/vektor
-.. _`Weaviate`: https://weaviate.io/
+.. _`Pinecone`: https://www.pinecone.io/
+.. _`Postgres`: https://www.postgresql.org/about/news/pgvector-070-released-2852/
+.. _`Qdrant`: https://qdrant.tech/
+.. _`Redis Stack`: https://redis.io/docs/stack/
+.. _`S3 Vectors`: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors.html
 .. _`SQLite`: https://www.sqlite.org/
 .. _`Supabase`: https://supabase.com/
+.. _`SurrealDB`: https://surrealdb.com/
+.. _`Typesense`: https://typesense.org/
+.. _`Vektor`: https://github.com/centamiv/vektor
+.. _`Weaviate`: https://weaviate.io/
 .. _`RAG Implementation cookbook`: https://symfony.com/doc/current/ai/cookbook/rag-implementation.html

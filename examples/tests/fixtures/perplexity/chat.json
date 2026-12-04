@@ -1,0 +1,58 @@
+{
+    "interactions": [
+        {
+            "request": {
+                "method": "POST",
+                "url": "https://api.perplexity.ai/v1/agent",
+                "signature": "5b3bf1f4a87a0569f725a610c1b5c34e",
+                "signature_v2": "81a0879051e130c6de79b7129f10e8d0",
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "authorization": [
+                        "[redacted]"
+                    ]
+                },
+                "body": "{\"preset\":\"fast\",\"input\":[{\"role\":\"user\",\"content\":\"What is the best French cheese?\"}]}"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "content-type": [
+                        "application/json"
+                    ],
+                    "server": [
+                        "cloudflare"
+                    ],
+                    "x-ratelimit-limit": [
+                        "1"
+                    ],
+                    "x-ratelimit-remaining": [
+                        "0"
+                    ],
+                    "x-ratelimit-reset": [
+                        "1790757781"
+                    ],
+                    "x-ratelimit-used": [
+                        "1"
+                    ],
+                    "access-control-allow-origin": [
+                        "*"
+                    ],
+                    "set-cookie": [
+                        "[redacted]"
+                    ],
+                    "strict-transport-security": [
+                        "max-age=15552000; includeSubDomains; preload"
+                    ],
+                    "content-encoding": [
+                        "gzip"
+                    ]
+                },
+                "body_format": "json",
+                "body": "{\"background\":false,\"completed_at\":1790757778,\"created_at\":1790757778,\"error\":null,\"frequency_penalty\":0,\"id\":\"resp_783af7b1-6be2-463f-bf6b-c97449e3fa64\",\"incomplete_details\":null,\"instructions\":null,\"max_output_tokens\":null,\"max_tool_calls\":null,\"metadata\":{},\"model\":\"openai/gpt-6-luna\",\"object\":\"response\",\"output\":[{\"queries\":[\"What is the best French cheese?\"],\"results\":[{\"date\":\"2026-07-28\",\"id\":1,\"last_updated\":\"2026-09-30\",\"snippet\":\"Hailing from just east of Paris, **brie** is beloved for its gooey texture and flavors of brine, butter and button mushrooms.\",\"source\":\"web\",\"title\":\"The Ultimate French Cheese Guide and Where to Have ...\",\"url\":\"https://guide.michelin.com/us/en/article/travel/the-ultimate-french-cheese-guide\"},{\"date\":\"2026-07-28\",\"id\":2,\"last_updated\":\"2026-09-30\",\"snippet\":\"Hailing from just east of Paris, **brie** is beloved for its gooey texture and flavors of brine, butter and button mushrooms.\",\"source\":\"web\",\"title\":\"The Ultimate French Cheese Guide and Where to Have the Best ...\",\"url\":\"https://guide.michelin.com/en/article/travel/the-ultimate-french-cheese-guide\"},{\"date\":\"2025-08-04\",\"id\":3,\"last_updated\":\"2026-09-22\",\"snippet\":\"Comté is a hard cheese with a nutty, buttery flavour and a complex aroma that varies with the season and the flora grazed by cows.\",\"source\":\"web\",\"title\":\"9 Classic French Cheeses You Have to Taste - Mercure\",\"url\":\"https://mercure.accor.com/en/mercure-local-guide/local-gastronomy/french-cheeses.html\"},{\"date\":\"2024-05-26\",\"id\":4,\"last_updated\":\"2026-03-25\",\"snippet\":\"Livarot cheese, named after the town itself, is soft and pungent, with an orange rind that is washed in brine during the aging process to give it a distinctively piquant aroma.\",\"source\":\"web\",\"title\":\"16 French Cheeses You Need To Try At Least Once\",\"url\":\"https://www.tastingtable.com/1588044/french-cheeses-try-once/\"},{\"date\":\"2024-09-09\",\"id\":5,\"last_updated\":\"2026-03-29\",\"snippet\":\"A mountain cheese par excellence, Beaufort is made to last, with a firm texture and a distinctive concave shape.\",\"source\":\"web\",\"title\":\"14 French Cheeses You Need To Try At Least Once, According To ...\",\"url\":\"https://www.mashed.com/1659947/must-try-french-cheeses/\"},{\"date\":\"2025-04-03\",\"id\":6,\"last_updated\":\"2026-09-16\",\"snippet\":\"Made with full-fat, unpasteurized sheep’s milk, Roquefort is affectionately known as the “King of the Blues” across France.\",\"source\":\"web\",\"title\":\"The aromatic world of French cheese\",\"url\":\"https://www.expatica.com/fr/lifestyle/food-drink/french-cheese-101820/\"},{\"date\":\"2026-07-27\",\"id\":7,\"last_updated\":\"2026-07-27\",\"snippet\":\"Serious Eats / Amanda Suarez\\n...\\nPreserved cherries, whether whole or in a spread, are a classic French cheese plate addition, especially as a pairing for Basque cheeses and goat cheeses, Montez says.\",\"source\":\"web\",\"title\":\"A Cheesemonger Explains How to Build the Perfect French Cheese Board\",\"url\":\"https://www.seriouseats.com/essential-french-cheese-board-guide-12027172\"},{\"date\":\"2025-02-02\",\"id\":8,\"last_updated\":\"2026-09-22\",\"snippet\":\"The best French cheeses include Camembert, Roquefort, Comté, Brie de Meaux, Reblochon and goat cheese.\",\"source\":\"web\",\"title\":\"Best French Cheeses: Top 10 Must-Try Classics\",\"url\":\"https://monsieur-de-france.com/en/10-best-french-cheeses\"},{\"date\":\"2024-11-12\",\"id\":9,\"last_updated\":\"2024-11-15\",\"snippet\":\"Arguably France’s best-known culinary export, soft Brie can be found on shelves, cheeseboards and menus across the world.\",\"source\":\"web\",\"title\":\"The Ultimate French Cheese Guide\",\"url\":\"https://www.greatbritishchefs.com/features/french-cheese-guide\"},{\"date\":\"2023-12-15\",\"id\":10,\"last_updated\":\"2026-09-23\",\"snippet\":\"The nine PGIs are: Brillat-Savarin (Aube/Côte-d'Or/Seine-et-Marne/Saône-et-Loire/Yonne), Emmental de Savoie (Savoie), Emmental Français Est-Central (Haute-Saone/Territoire de Belfort/Haute\",\"source\":\"web\",\"title\":\"Fromages de France - French Cuisine \\u0026 Café Culture in Paris\",\"url\":\"https://guides.loc.gov/food-wine-cafe-culture-paris-france/fromages-cheese\"}],\"type\":\"search_results\"},{\"content\":[{\"annotations\":[],\"text\":\"There’s no single objective “best” French cheese, but **Comté** is a great all-around pick: nutty, buttery, and complex, with flavors that vary by season and aging. For a creamy option, try Brie; for a bold blue, Roquefort.[1][3][6]\",\"type\":\"output_text\"}],\"id\":\"msg_f16ebf29-455e-4769-b929-564d6f8a72f2\",\"role\":\"assistant\",\"status\":\"completed\",\"type\":\"message\"}],\"parallel_tool_calls\":true,\"presence_penalty\":0,\"previous_response_id\":null,\"prompt_cache_key\":null,\"reasoning\":null,\"safety_identifier\":null,\"service_tier\":\"fast\",\"status\":\"completed\",\"store\":true,\"temperature\":1,\"text\":{\"format\":{\"type\":\"text\"}},\"tool_choice\":\"auto\",\"tools\":[],\"top_logprobs\":0,\"top_p\":1,\"truncation\":\"\",\"usage\":{\"cost\":{\"cache_read_cost\":0.00003,\"currency\":\"USD\",\"input_cost\":0,\"output_cost\":0.00003,\"tool_calls_cost\":0.001,\"tool_calls_cost_details\":{\"search_web\":0.001},\"total_cost\":0.00106},\"input_tokens\":2717,\"input_tokens_details\":{\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":2714,\"cached_tokens\":2714},\"output_tokens\":68,\"output_tokens_details\":{\"reasoning_tokens\":0},\"tool_calls_details\":{\"search_web\":{\"cost_usd\":0.001,\"invocation\":1}},\"total_tokens\":2785},\"user\":null}\n"
+            }
+        }
+    ]
+}
