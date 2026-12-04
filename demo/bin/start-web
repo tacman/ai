@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+set -eu
+cd "$(dirname "$0")/.."
+unset COMPOSER
+exec vendor/bin/heroku-php-nginx -C nginx.conf -F fpm_custom.conf public/
